@@ -80,10 +80,17 @@ def resolver(P, metodo, semilla=0, config_ag=None, limite_ortools=config.LIMITE_
             "semilla": semilla}
 
 
-def filas_comparacion(resultados):
-    """Tabla comparativa a partir de {método: resultado}."""
+def filas_comparacion(resultados, completo=False):
+    """Tabla comparativa a partir de {método: resultado}.
+
+    Con ``completo=True`` agrega las columnas de restricciones incumplidas.
+    """
     columnas = dict(distancia="Distancia (km)", combustible="Combustible (L)",
                     tiempo_h="Tiempo acumulado (h)", camiones="Camiones", fitness="Fitness")
+    if completo:
+        columnas.update(combustible="Combustible estimado (L)", no_atendidos="Omitidos",
+                        duplicados="Duplicados", invalidos="Índices inválidos",
+                        exceso_kg="Sobrecarga (kg)", extra_camiones="Camiones sobre flota")
     filas = []
     for metodo, res in resultados.items():
         if res is None:

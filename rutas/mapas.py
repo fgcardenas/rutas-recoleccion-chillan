@@ -6,6 +6,8 @@ import networkx as nx
 
 from . import config
 
+# Colores del mapa comparativo (los mismos de la interfaz del Avance 2).
+COLORES_METODOS = ["#e41a1c", "#377eb8", "#4daf4a", "#984ea3", "#ff7f00", "#a65628"]
 COLORES = ["#d62728", "#1f77b4", "#2ca02c", "#9467bd", "#ff7f0e", "#8c564b", "#e377c2", "#17becf"]
 
 
@@ -64,19 +66,20 @@ def mapa_rutas(G, rutas, seleccion, nodos):
 
 def mapa_metodos(G, soluciones, seleccion, nodos):
     """Compara métodos: una capa activable por método ({nombre: rutas})."""
-    m = folium.Map(location=config.CENTRO, zoom_start=13, tiles="OpenStreetMap")
+    m = folium.Map(location=config.CENTRO, zoom_start=14, tiles="OpenStreetMap")
     cache = {}
     for i, (nombre, rutas) in enumerate(soluciones.items()):
         capa = folium.FeatureGroup(name=nombre, show=(i == 0))
         for k, ruta in enumerate(rutas):
-            folium.PolyLine(_puntos_ruta(G, ruta, nodos, cache), color=COLORES[k % len(COLORES)],
-                            weight=4, opacity=0.85,
-                            tooltip=f"{nombre}, camión {k + 1}").add_to(capa)
+            folium.PolyLine(_puntos_ruta(G, ruta, nodos, cache),
+                            color=COLORES_METODOS[k % len(COLORES_METODOS)], weight=4,
+                            opacity=0.85, tooltip=f"{nombre} · camión {k + 1}").add_to(capa)
         capa.add_to(m)
     for _, f in seleccion.iterrows():
         folium.CircleMarker((f["lat"], f["lon"]), radius=5, color="#222", fill=True,
                             fill_color="#fff", fill_opacity=1,
-                            tooltip=f"{f['sector']}: {f['demanda_kg']} kg").add_to(m)
+                            tooltip=f"{f['sector']} · {f['demanda_kg']} kg · "
+                                    f"{f['frecuencia']}x/sem").add_to(m)
     folium.Marker((G.nodes[nodos[0]]["y"], G.nodes[nodos[0]]["x"]), tooltip="Depósito",
                   icon=folium.Icon(color="black", icon="home")).add_to(m)
     folium.LayerControl(collapsed=False).add_to(m)

@@ -1,8 +1,2 @@
 [browser]
 gatherUsageStats = false
-
-[client]
-toolbarMode = "minimal"
-
-[theme]
-baseFontSize = 16
