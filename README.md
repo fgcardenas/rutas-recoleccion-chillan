@@ -9,7 +9,7 @@ Proyecto semestral de Inteligencia Artificial 2026-2, Ingeniería Civil en Infor
 
 El programa decide qué camión visita cada sector y en qué orden, para recorrer menos y gastar menos combustible sin exceder la capacidad. Es un problema de ruteo de vehículos con capacidad (CVRP) resuelto con un **algoritmo genético** sobre la **red vial real** de Chillán.
 
-![Mapa de rutas del lunes en la interfaz](docs/img/interfaz_mapa.png)
+![Mapa de rutas en la interfaz](docs/img/interfaz_mapa.png)
 
 ## Contenido
 
@@ -61,14 +61,21 @@ Para obtener exactamente las mismas versiones usadas en los resultados (Python 3
 streamlit run app.py
 ```
 
-Se abre en `http://localhost:8501`. Tiene cuatro pestañas:
+Se abre en `http://localhost:8501`. Mantiene el diseño de la aplicación del Avance 2. En el panel **Planificación** se eligen día, calendario, flota, métodos y parámetros, y se pulsa **Generar rutas**. Cada día generado queda guardado: al cambiar de día se vuelve a mostrar sin calcular otra vez.
 
 | Pestaña | Qué permite |
 | --- | --- |
-| Plan del día | Elegir día, flota y métodos; ver comparación, mapa, hoja de ruta por camión y convergencia; descargar CSV y mapa |
-| Semana completa | Planificar los siete días y ver los totales por método |
-| Sectores y calendario | Cambiar demanda y frecuencia de cada sector y ver qué días se visita |
-| Resultados experimentales | Revisar las tablas y gráficos guardados |
+| Mapa | Comparar las rutas sobre las calles, con una capa por método |
+| Comparación | Ver métricas, restricciones incumplidas y la mejora de un método frente a los demás |
+| Convergencia | Seguir el mejor fitness y el fitness medio de los algoritmos genéticos |
+| Hoja de ruta | Ver el orden de visita por camión y descargar CSV y mapa |
+| Semana | Planificar los siete días, ver totales y revisar el mapa de cada día |
+| Sectores | Cambiar demanda y frecuencia y ver el calendario resultante |
+| Experimentos | Revisar las tablas y gráficos guardados |
+
+Para reproducir el escenario de 25 sectores de los avances, elige el calendario **Avance 2 (lunes pico)**.
+
+![Hoja de ruta por camión en la interfaz](docs/img/interfaz_hoja.png)
 
 ### Línea de comandos
 
