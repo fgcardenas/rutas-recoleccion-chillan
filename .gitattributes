@@ -1,0 +1,4 @@
+* text=auto eol=lf
+*.png binary
+*.graphml linguist-generated=true
+*.ipynb linguist-documentation=true

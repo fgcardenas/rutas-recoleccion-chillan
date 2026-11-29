@@ -1,0 +1,10 @@
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+cache/
+salidas/
+data/.grafo-*.graphml
+.streamlit/secrets.toml
