@@ -1,0 +1,177 @@
+"""Une datos, calendario y métodos: arma el problema de un día y lo resuelve."""
+import copy
+import time
+
+import pandas as pd
+
+from . import calendario, config
+from .ag import ejecutar_ag
+from .baselines import ortools_cvrp, vecino_mas_cercano
+from .grafo import matrices
+from .hibrido import ejecutar_hibrido
+from .problema import Problema, evaluar_rutas
+
+HIBRIDO = "AG híbrido"
+HIBRIDO_D = "AG híbrido (solo distancia)"
+AG_BASE = "AG base"
+VECINO = "Vecino más cercano"
+ORTOOLS = "OR-Tools (distancia)"
+ORTOOLS_P = "OR-Tools (ponderado)"
+METODOS = (HIBRIDO, HIBRIDO_D, AG_BASE, VECINO, ORTOOLS, ORTOOLS_P)
+
+
+def crear_problema(G, seleccion, deposito, flota=config.N_CAMIONES,
+                   capacidad=config.CAPACIDAD_KG, pesos=config.PESOS):
+    """CVRP de un día a partir de los sectores seleccionados. Devuelve (problema, nodos)."""
+    if seleccion.empty:
+        raise ValueError("No hay sectores programados para este día.")
+    demandas = seleccion["demanda_kg"]
+    if demandas.max() > capacidad:
+        raise ValueError("Hay un sector cuya demanda supera la capacidad de un camión.")
+    if demandas.sum() > flota * capacidad:
+        raise ValueError(f"La demanda del día ({demandas.sum():,} kg) supera la capacidad de la "
+                         f"flota ({flota * capacidad:,} kg). Agrega camiones o capacidad.")
+    nodos = [deposito] + seleccion["nodo"].tolist()
+    D, T = matrices(G, nodos)
+    P = Problema(D, T, [0] + demandas.tolist(), capacidad, flota, pesos=pesos,
+                 c0=config.C0, alpha=config.ALPHA, t_serv=config.T_SERVICIO_H)
+    return P, nodos
+
+
+def escenario(G, sectores, deposito, dia, tipo=calendario.BALANCEADO,
+              dias_laborales=config.DIAS_LABORALES, **kw):
+    """Atajo: asigna el calendario, filtra el día y crea el problema."""
+    tabla = calendario.asignar_dias(sectores, tipo, dias_laborales)
+    seleccion = calendario.sectores_del_dia(tabla, dia)
+    P, nodos = crear_problema(G, seleccion, deposito, **kw)
+    return P, seleccion, nodos
+
+
+def resolver(P, metodo, semilla=0, config_ag=None, limite_ortools=config.LIMITE_ORTOOLS_S):
+    """Resuelve con un método y devuelve rutas, métricas y tiempo (None si no hay solución)."""
+    inicio = time.perf_counter()
+    extra = {}
+    if P.n == 1:                                   # un solo sector: no hay nada que ordenar
+        rutas = [[1]]
+    elif metodo == HIBRIDO:
+        extra = ejecutar_hibrido(P, semilla=semilla, **{**config.HP_HIBRIDO, **(config_ag or {})})
+        rutas = extra["rutas"]
+    elif metodo == HIBRIDO_D:
+        solo_km = copy.copy(P)
+        solo_km.pesos = (1.0, 0.0, 0.0)
+        extra = ejecutar_hibrido(solo_km, semilla=semilla,
+                                 **{**config.HP_HIBRIDO, **(config_ag or {})})
+        rutas = extra["rutas"]
+        extra.pop("fitness")                      # ese valor corresponde a otro objetivo
+    elif metodo == AG_BASE:
+        extra = ejecutar_ag(P, semilla=semilla, **{**config.HP_BASE, **(config_ag or {})})
+        rutas = extra["rutas"]
+    elif metodo == VECINO:
+        rutas = vecino_mas_cercano(P)
+    elif metodo in (ORTOOLS, ORTOOLS_P):
+        objetivo = "distancia" if metodo == ORTOOLS else "ponderado"
+        rutas = ortools_cvrp(P, limite_s=limite_ortools, objetivo=objetivo)
+    else:
+        raise ValueError(f"Método desconocido: {metodo}")
+    segundos = time.perf_counter() - inicio
+    if rutas is None:
+        return None
+    return {**extra, "rutas": rutas, "metricas": evaluar_rutas(rutas, P), "cpu_s": segundos,
+            "semilla": semilla}
+
+
+def filas_comparacion(resultados):
+    """Tabla comparativa a partir de {método: resultado}."""
+    columnas = dict(distancia="Distancia (km)", combustible="Combustible (L)",
+                    tiempo_h="Tiempo acumulado (h)", camiones="Camiones", fitness="Fitness")
+    filas = []
+    for metodo, res in resultados.items():
+        if res is None:
+            filas.append({"Método": metodo, "Estado": "Sin solución"})
+            continue
+        m = res["metricas"]
+        filas.append({"Método": metodo,
+                      "Estado": "Factible" if m["factible"] else "No factible",
+                      **{et: m[k] for k, et in columnas.items()},
+                      "Ejecución (s)": res["cpu_s"]})
+    return pd.DataFrame(filas)
+
+
+def mejoras(resultados, referencia_de):
+    """% de reducción de ``referencia_de`` frente a cada otro método factible (positivo = mejor)."""
+    propio = resultados.get(referencia_de)
+    if not propio or not propio["metricas"]["factible"]:
+        return pd.DataFrame()
+    filas = []
+    for metodo, res in resultados.items():
+        if metodo == referencia_de or not res or not res["metricas"]["factible"]:
+            continue
+        fila = {"Frente a": metodo}
+        for k, et in (("distancia", "Distancia (%)"), ("combustible", "Combustible (%)"),
+                      ("fitness", "Fitness (%)")):
+            base = res["metricas"][k]
+            fila[et] = (base - propio["metricas"][k]) / base * 100 if base else 0.0
+        filas.append(fila)
+    return pd.DataFrame(filas)
+
+
+def detalle_rutas(P, seleccion, rutas):
+    """Hoja de ruta: orden de visita de cada camión con su carga acumulada."""
+    filas = []
+    for k, ruta in enumerate(rutas, 1):
+        carga, km, prev = 0.0, 0.0, 0
+        for orden, c in enumerate(ruta, 1):
+            s = seleccion.iloc[c - 1]
+            km += P.Dl[prev][c]
+            carga += P.deml[c]
+            prev = c
+            filas.append({"Camión": k, "Orden": orden, "Sector": s["sector"],
+                          "Demanda (kg)": int(s["demanda_kg"]), "Carga acumulada (kg)": int(carga),
+                          "Km acumulados": round(km, 2)})
+        filas.append({"Camión": k, "Orden": len(ruta) + 1, "Sector": "Regreso al depósito",
+                      "Demanda (kg)": 0, "Carga acumulada (kg)": int(carga),
+                      "Km acumulados": round(km + P.Dl[prev][0], 2)})
+    return pd.DataFrame(filas)
+
+
+def planificar_semana(G, sectores, deposito, tipo=calendario.BALANCEADO,
+                      dias_laborales=config.DIAS_LABORALES, metodos=METODOS, semilla=0,
+                      flota=config.N_CAMIONES, capacidad=config.CAPACIDAD_KG, config_ag=None,
+                      limite_ortools=config.LIMITE_ORTOOLS_S, progreso=None):
+    """Resuelve cada día de la semana con cada método.
+
+    Devuelve (tabla por día y método, {día: detalle}). Los días sin sectores aparecen con
+    cero kilómetros para que la semana quede completa.
+    """
+    tabla = calendario.asignar_dias(sectores, tipo, dias_laborales)
+    filas, detalle = [], {}
+    for i, dia in enumerate(config.DIAS_SEMANA):
+        if progreso:
+            progreso(i / len(config.DIAS_SEMANA), dia)
+        seleccion = calendario.sectores_del_dia(tabla, dia)
+        base = {"Día": dia, "Sectores": len(seleccion),
+                "Demanda (kg)": int(seleccion["demanda_kg"].sum())}
+        if seleccion.empty:
+            filas += [{**base, "Método": m, "Estado": "Sin recolección", "Distancia (km)": 0.0,
+                       "Combustible (L)": 0.0, "Tiempo acumulado (h)": 0.0, "Camiones": 0,
+                       "Fitness": 0.0, "Ejecución (s)": 0.0} for m in metodos]
+            continue
+        P, nodos = crear_problema(G, seleccion, deposito, flota, capacidad)
+        resultados = {m: resolver(P, m, semilla, (config_ag or {}).get(m), limite_ortools)
+                      for m in metodos}
+        for fila in filas_comparacion(resultados).to_dict("records"):
+            filas.append({**base, **fila})
+        detalle[dia] = dict(problema=P, seleccion=seleccion, nodos=nodos, resultados=resultados)
+    if progreso:
+        progreso(1.0, "Listo")
+    return pd.DataFrame(filas), detalle
+
+
+def totales_semana(tabla_semana):
+    """Suma semanal por método. Solo se marca factible si todos los días lo fueron."""
+    grupos = tabla_semana.groupby("Método", sort=False)
+    total = grupos[["Distancia (km)", "Combustible (L)", "Tiempo acumulado (h)",
+                    "Fitness", "Ejecución (s)"]].sum(min_count=1)
+    total.insert(0, "Semana factible",
+                 grupos["Estado"].agg(lambda s: s.isin(["Factible", "Sin recolección"]).all()))
+    return total.reset_index()
