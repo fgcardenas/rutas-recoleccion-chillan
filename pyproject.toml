@@ -1,0 +1,19 @@
+# Configuración de herramientas de calidad de código. No define un paquete instalable:
+# el proyecto se ejecuta desde la carpeta raíz (python -m rutas ..., streamlit run app.py).
+
+[tool.ruff]
+# El código ya usa líneas de hasta ~107 columnas. Con 100 habría que reescribir 16 líneas,
+# varias de código original, sin ganar nada.
+line-length = 110
+# Los notebooks de Colab no se revisan: avance2_original.ipynb es la entrega histórica del
+# Avance 2 y debe quedar tal cual.
+extend-exclude = ["notebooks"]
+
+[tool.ruff.lint]
+# E y W: estilo (pycodestyle). F: errores lógicos (imports o variables sin usar, nombres
+# inexistentes). I: imports ordenados.
+select = ["E", "F", "W", "I"]
+
+[tool.ruff.lint.per-file-ignores]
+# ``agotado = lambda: ...`` es un cierre corto y claro. No se toca el algoritmo por una regla de estilo.
+"rutas/hibrido.py" = ["E731"]
