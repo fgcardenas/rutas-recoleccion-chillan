@@ -9,6 +9,19 @@ from . import config
 # Colores del mapa comparativo (los mismos de la interfaz del Avance 2).
 COLORES_METODOS = ["#e41a1c", "#377eb8", "#4daf4a", "#984ea3", "#ff7f00", "#a65628"]
 COLORES = ["#d62728", "#1f77b4", "#2ca02c", "#9467bd", "#ff7f0e", "#8c564b", "#e377c2", "#17becf"]
+# En el mapa comparativo el color es del método; el trazo distingue a los camiones de un método.
+TRAZOS = (None, "10 8", "2 8", "10 6 2 6")
+
+
+def _mapa_base(zoom):
+    """Mapa centrado en Chillán con un único fondo de OpenStreetMap.
+
+    El fondo se agrega sin control de capas: con una sola opción, el selector de fondo
+    ("openstreetmap") solo ensuciaba la leyenda.
+    """
+    m = folium.Map(location=config.CENTRO, zoom_start=zoom, tiles=None)
+    folium.TileLayer("OpenStreetMap", control=False).add_to(m)
+    return m
 
 
 def _coords_tramo(G, a, b, cache):
@@ -35,7 +48,7 @@ def _puntos_ruta(G, ruta, nodos, cache):
 
 def mapa_rutas(G, rutas, seleccion, nodos):
     """Un método: un color y una capa por camión; cada sector muestra su orden de visita."""
-    m = folium.Map(location=config.CENTRO, zoom_start=13, tiles="OpenStreetMap")
+    m = _mapa_base(13)
     cache, todos = {}, []
     for k, ruta in enumerate(rutas):
         color = COLORES[k % len(COLORES)]
@@ -65,15 +78,21 @@ def mapa_rutas(G, rutas, seleccion, nodos):
 
 
 def mapa_metodos(G, soluciones, seleccion, nodos):
-    """Compara métodos: una capa activable por método ({nombre: rutas})."""
-    m = folium.Map(location=config.CENTRO, zoom_start=14, tiles="OpenStreetMap")
+    """Compara métodos: una capa activable por método ({nombre: rutas}).
+
+    Cada método tiene su color y el nombre de la capa lleva un cuadrito de ese color, que
+    sirve de leyenda. Los camiones de un mismo método se distinguen por el tipo de trazo.
+    """
+    m = _mapa_base(14)
     cache = {}
     for i, (nombre, rutas) in enumerate(soluciones.items()):
-        capa = folium.FeatureGroup(name=nombre, show=(i == 0))
+        color = COLORES_METODOS[i % len(COLORES_METODOS)]
+        etiqueta = f'<span style="color:{color};font-size:16px">&#9632;</span> {escape(nombre)}'
+        capa = folium.FeatureGroup(name=etiqueta, show=(i == 0))
         for k, ruta in enumerate(rutas):
-            folium.PolyLine(_puntos_ruta(G, ruta, nodos, cache),
-                            color=COLORES_METODOS[k % len(COLORES_METODOS)], weight=4,
-                            opacity=0.85, tooltip=f"{nombre} · camión {k + 1}").add_to(capa)
+            folium.PolyLine(_puntos_ruta(G, ruta, nodos, cache), color=color, weight=4,
+                            opacity=0.85, dash_array=TRAZOS[k % len(TRAZOS)],
+                            tooltip=f"{nombre} · camión {k + 1}").add_to(capa)
         capa.add_to(m)
     for _, f in seleccion.iterrows():
         folium.CircleMarker((f["lat"], f["lon"]), radius=5, color="#222", fill=True,

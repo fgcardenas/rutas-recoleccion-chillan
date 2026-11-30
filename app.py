@@ -8,16 +8,9 @@ import streamlit as st
 from rutas import calendario, config, datos, grafo, mapas
 from rutas import planificador as pl
 
-# Nombre con que se muestra cada método en la interfaz.
-METODOS = {
-    pl.HIBRIDO: "AG híbrido",
-    pl.HIBRIDO_D: "AG híbrido (solo distancia)",
-    pl.AG_BASE: "Algoritmo genético",
-    pl.VECINO: "Vecino más cercano",
-    pl.ORTOOLS: "OR-Tools",
-    pl.ORTOOLS_P: "OR-Tools (ponderado)",
-}
-GENETICOS = (METODOS[pl.HIBRIDO], METODOS[pl.HIBRIDO_D], METODOS[pl.AG_BASE])
+# Los métodos se muestran con los nombres de planificador.py: son los mismos del README y de
+# los CSV de resultados (antes la interfaz los renombraba, p. ej. "Algoritmo genético").
+GENETICOS = (pl.HIBRIDO, pl.HIBRIDO_D, pl.AG_BASE)
 ELEGIR_DIAS = "Balanceado: elegir días"
 CALENDARIOS = {
     "Balanceado: lunes a sábado": (calendario.BALANCEADO, config.DIAS_SEMANA[:6]),
@@ -39,14 +32,50 @@ def cargar_datos():
     return G, sectores, deposito
 
 
+def numero(valor, decimales=0):
+    """Formato chileno: punto para los miles y coma para los decimales (9.000 · 44,7)."""
+    texto = f"{valor:,.{decimales}f}"
+    return texto.replace(",", "_").replace(".", ",").replace("_", ".")
+
+
 def armar_plan(G, P, seleccion, nodos, resueltos):
     """Guarda lo necesario para mostrar un día ya resuelto."""
-    resultados = {METODOS[m]: r for m, r in resueltos.items()}
-    factibles = {n: r["rutas"] for n, r in resultados.items()
+    factibles = {n: r["rutas"] for n, r in resueltos.items()
                  if r is not None and r["metricas"]["factible"]}
     seleccion = seleccion.assign(frecuencia=seleccion["frecuencia"].astype(int))
     mapa = mapas.mapa_metodos(G, factibles, seleccion, nodos).get_root().render()
-    return dict(P=P, seleccion=seleccion, nodos=nodos, resultados=resultados, mapa=mapa)
+    return dict(P=P, seleccion=seleccion, nodos=nodos, resultados=resueltos, mapa=mapa)
+
+
+def tarjetas_resumen(resultados):
+    """Cifras del método propuesto y su diferencia con la ruta base (vecino más cercano).
+
+    El método propuesto es el AG híbrido; si no se calculó o no es factible, se usa el
+    primer método factible. Un delta negativo (verde) es una reducción: menos es mejor.
+    """
+    factibles = {n: r["metricas"] for n, r in resultados.items()
+                 if r is not None and r["metricas"]["factible"]}
+    if not factibles:
+        return
+    nombre = pl.HIBRIDO if pl.HIBRIDO in factibles else next(iter(factibles))
+    propio = factibles[nombre]
+    base = factibles.get(pl.VECINO) if nombre != pl.VECINO else None
+    st.markdown(f"**{nombre}**" + (f" frente a la ruta base ({pl.VECINO})" if base else ""))
+    columnas = st.columns(4)
+    cifras = (("Distancia (km)", "distancia", 1), ("Combustible (L)", "combustible", 1),
+              ("Camiones", "camiones", 0), ("Fitness", "fitness", 1))
+    for columna, (etiqueta, clave, decimales) in zip(columnas, cifras):
+        delta, color = None, "inverse"             # "inverse": bajar es bueno (verde)
+        if base and base[clave]:
+            if clave == "camiones":                # cantidad entera: diferencia absoluta
+                diferencia = propio[clave] - base[clave]
+                delta = f"{diferencia:+d} camiones" if diferencia else "igual que la base"
+            else:
+                diferencia = (propio[clave] - base[clave]) / base[clave] * 100
+                delta = ("+" if diferencia > 0 else "") + f"{numero(diferencia, 1)} %"
+            if not diferencia:
+                color = "off"                      # sin cambio: sin flecha ni color
+        columna.metric(etiqueta, numero(propio[clave], decimales), delta, delta_color=color)
 
 
 def mapa_y_hoja(G, plan, clave):
@@ -102,8 +131,7 @@ with st.sidebar.container(border=True):
     cruce = st.selectbox("Cruce", ["OX", "PMX"])
     mutacion = st.selectbox("Mutación", ["Intercambio", "Inversión"])
     semilla = st.number_input("Semilla del AG", 0, 99999, 0)
-    metodos = st.multiselect("Métodos a comparar", list(METODOS), default=list(METODOS),
-                             format_func=METODOS.get)
+    metodos = st.multiselect("Métodos a comparar", pl.METODOS, default=list(pl.METODOS))
     limite = st.slider("Tiempo máximo por método (s)", 1, 60, config.LIMITE_ORTOOLS_S,
                        help="Se aplica al AG híbrido y a OR-Tools.")
     with st.expander("Parámetros del AG híbrido"):
@@ -146,7 +174,8 @@ if ejecutar:
 
 # ---------------------------------------------------------------- Contenido
 st.subheader(f"{dia} · {len(seleccion)} sectores")
-st.caption(f"{flota} camiones disponibles · {capacidad:,} kg por camión · Semilla {semilla}")
+st.caption(f"{flota} camiones disponibles · {numero(capacidad)} kg por camión · "
+           f"Semilla {semilla}")
 plan = estado.planes.get(clave_dia)
 
 
@@ -165,7 +194,10 @@ def sin_resultados():
 
 with tab_mapa:
     if plan:
-        st.caption("Activa las capas por método. El mapa muestra las rutas factibles.")
+        tarjetas_resumen(plan["resultados"])
+        st.caption("Activa las capas por método: cada color es un método y el tipo de trazo "
+                   "(continuo o segmentado) distingue a sus camiones. Solo se dibujan las "
+                   "rutas factibles.")
         st.iframe(plan["mapa"], height=560)
     else:
         sin_resultados()
@@ -202,7 +234,7 @@ with tab_curva:
                                   "Mejor fitness": log.select("min"),
                                   "Fitness medio": log.select("avg")}).set_index("Generación")
             st.line_chart(curva)
-        if METODOS[pl.HIBRIDO_D] in plan["resultados"]:
+        if pl.HIBRIDO_D in plan["resultados"]:
             st.caption("En la variante de solo distancia, el fitness de la curva son kilómetros.")
     else:
         sin_resultados()
@@ -226,7 +258,6 @@ with tab_semana:
                 G, estado.sectores, deposito, tipo, dias_laborales, tuple(metodos), semilla,
                 flota, capacidad, config_ag, limite,
                 progreso=lambda avance, d: barra.progress(avance, f"Calculando: {d}"))
-            tabla["Método"] = tabla["Método"].map(METODOS)
             estado.semanas[parametros] = tabla
             # Cada día queda disponible al cambiarlo en el panel, sin volver a calcular.
             for d, info in detalle.items():

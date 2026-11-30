@@ -60,6 +60,18 @@ def test_app_dia_sin_recoleccion():
     assert any("no tiene recolección" in i.value for i in at.info)
 
 
+def test_app_muestra_tarjetas_frente_a_la_ruta_base():
+    at = abrir()
+    assert any("9.000 kg por camión" in c.value for c in at.caption)   # formato chileno
+    selector(at, "Día").set_value("Lunes").run()
+    pulsar(at, "Generar rutas")
+    assert not at.exception and not at.error
+    assert [m.label for m in at.metric] == ["Distancia (km)", "Combustible (L)", "Camiones",
+                                            "Fitness"]
+    assert any("frente a la ruta base" in m.value for m in at.markdown)
+    assert "%" in at.metric[3].delta                  # el fitness se compara en porcentaje
+
+
 def test_app_semana_deja_disponibles_los_dias():
     at = abrir()
     pulsar(at, "Generar semana")
