@@ -141,6 +141,22 @@ def detalle_rutas(P, seleccion, rutas):
     return pd.DataFrame(filas)
 
 
+def resumen_camiones(P, rutas):
+    """Cifras de cada camión: sectores, carga, ocupación, distancia, combustible y tiempo.
+
+    Cada ruta se evalúa por separado con ``evaluar_rutas``, la misma función de todos los
+    métodos, así la suma por camión coincide con el total de la solución.
+    """
+    filas = []
+    for k, ruta in enumerate(rutas, 1):
+        m = evaluar_rutas([ruta], P)
+        carga = sum(P.deml[c] for c in ruta)
+        filas.append({"Camión": k, "Sectores": len(ruta), "Carga (kg)": int(carga),
+                      "Ocupación (%)": carga / P.Q * 100, "Distancia (km)": m["distancia"],
+                      "Combustible (L)": m["combustible"], "Tiempo (h)": m["tiempo_h"]})
+    return pd.DataFrame(filas)
+
+
 def planificar_semana(G, sectores, deposito, tipo=calendario.BALANCEADO,
                       dias_laborales=config.DIAS_LABORALES, metodos=METODOS, semilla=0,
                       flota=config.N_CAMIONES, capacidad=config.CAPACIDAD_KG, config_ag=None,
