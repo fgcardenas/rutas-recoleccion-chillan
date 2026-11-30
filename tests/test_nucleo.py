@@ -8,7 +8,7 @@ from conftest import problema_aleatorio
 from rutas.ag import ejecutar_ag
 from rutas.baselines import ortools_cvrp, vecino_mas_cercano
 from rutas.busqueda_local import BusquedaLocal
-from rutas.exacto import resolver_exacto
+from rutas.exacto import contar_grupos, resolver_exacto
 from rutas.hibrido import ejecutar_hibrido
 from rutas.instancias import cargar_instancia
 from rutas.problema import evaluar_rutas
@@ -74,6 +74,26 @@ def test_exacto_coincide_con_fuerza_bruta(semilla):
         e = resolver_exacto(P, objetivo, inicial=inicial)
         assert e["optimo"]
         assert e["valor"] == pytest.approx(fuerza_bruta(P, columna), abs=1e-4)
+
+
+@pytest.mark.parametrize("semilla", range(4))
+def test_contar_grupos_coincide_con_la_enumeracion(semilla):
+    """El conteo con poda debe igualar a enumerar todos los grupos que caben en un camión."""
+    P = problema_aleatorio(n=7, semilla=semilla)
+    esperado = sum(1 for tam in range(1, P.n + 1)
+                   for grupo in itertools.combinations(range(1, P.n + 1), tam)
+                   if sum(P.deml[c] for c in grupo) <= P.Q)
+    assert esperado < 2 ** P.n - 1             # la capacidad sí descarta grupos: la prueba no es trivial
+    assert contar_grupos(P, tope=10 ** 9) == esperado
+
+
+def test_contar_grupos_se_detiene_al_superar_el_tope(pequeno):
+    assert contar_grupos(pequeno, tope=5) > 5
+
+
+def test_exacto_rechaza_demasiados_grupos(pequeno):
+    with pytest.raises(ValueError, match="grupos de sectores"):
+        resolver_exacto(pequeno, inicial=vecino_mas_cercano(pequeno), max_grupos=5)
 
 
 @pytest.mark.parametrize("semilla", range(4))
