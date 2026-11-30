@@ -13,6 +13,33 @@ COLORES = ["#d62728", "#1f77b4", "#2ca02c", "#9467bd", "#ff7f0e", "#8c564b", "#e
 TRAZOS = (None, "10 8", "2 8", "10 6 2 6")
 
 
+def colores_por_metodo(nombres):
+    """Color de cada método según su posición: el mismo en el mapa comparativo y en los gráficos."""
+    return {n: COLORES_METODOS[i % len(COLORES_METODOS)] for i, n in enumerate(nombres)}
+
+
+def _etiqueta_con_color(color, texto):
+    """Nombre de capa con un cuadrito de color: Leaflet lo muestra como leyenda de la capa."""
+    return f'<span style="color:{color};font-size:16px">&#9632;</span> {escape(texto)}'
+
+
+def _leyenda_trazos(n_camiones):
+    """Cuadro fijo que explica qué trazo corresponde a cada camión en el mapa comparativo."""
+    filas = []
+    for k in range(min(n_camiones, len(TRAZOS))):
+        dash = f' stroke-dasharray="{TRAZOS[k]}"' if TRAZOS[k] else ""
+        filas.append(
+            f'<div><svg width="46" height="8" style="vertical-align:middle">'
+            f'<line x1="0" y1="4" x2="46" y2="4" stroke="#333" stroke-width="3"{dash}/></svg> '
+            f'Camión {k + 1}</div>')
+    if n_camiones > len(TRAZOS):
+        filas.append(f'<div style="font-size:11px">Desde el camión {len(TRAZOS) + 1} '
+                     f'los trazos se repiten.</div>')
+    return ('<div style="position:fixed;bottom:24px;left:12px;z-index:9999;background:#fff;'
+            'color:#222;border:1px solid #999;border-radius:4px;padding:6px 10px;'
+            'font:12px sans-serif"><b>Trazo por camión</b>' + "".join(filas) + "</div>")
+
+
 def _mapa_base(zoom):
     """Mapa centrado en Chillán con un único fondo de OpenStreetMap.
 
@@ -52,7 +79,7 @@ def mapa_rutas(G, rutas, seleccion, nodos):
     cache, todos = {}, []
     for k, ruta in enumerate(rutas):
         color = COLORES[k % len(COLORES)]
-        capa = folium.FeatureGroup(name=f"Camión {k + 1}", show=True)
+        capa = folium.FeatureGroup(name=_etiqueta_con_color(color, f"Camión {k + 1}"), show=True)
         puntos = _puntos_ruta(G, ruta, nodos, cache)
         todos += puntos
         folium.PolyLine(puntos, color=color, weight=5, opacity=0.8,
@@ -81,14 +108,15 @@ def mapa_metodos(G, soluciones, seleccion, nodos):
     """Compara métodos: una capa activable por método ({nombre: rutas}).
 
     Cada método tiene su color y el nombre de la capa lleva un cuadrito de ese color, que
-    sirve de leyenda. Los camiones de un mismo método se distinguen por el tipo de trazo.
+    sirve de leyenda. Los camiones de un mismo método se distinguen por el tipo de trazo,
+    que explica un cuadro fijo en una esquina del mapa.
     """
     m = _mapa_base(14)
     cache = {}
+    colores = colores_por_metodo(soluciones)
     for i, (nombre, rutas) in enumerate(soluciones.items()):
-        color = COLORES_METODOS[i % len(COLORES_METODOS)]
-        etiqueta = f'<span style="color:{color};font-size:16px">&#9632;</span> {escape(nombre)}'
-        capa = folium.FeatureGroup(name=etiqueta, show=(i == 0))
+        color = colores[nombre]
+        capa = folium.FeatureGroup(name=_etiqueta_con_color(color, nombre), show=(i == 0))
         for k, ruta in enumerate(rutas):
             folium.PolyLine(_puntos_ruta(G, ruta, nodos, cache), color=color, weight=4,
                             opacity=0.85, dash_array=TRAZOS[k % len(TRAZOS)],
@@ -102,4 +130,6 @@ def mapa_metodos(G, soluciones, seleccion, nodos):
     folium.Marker((G.nodes[nodos[0]]["y"], G.nodes[nodos[0]]["x"]), tooltip="Depósito",
                   icon=folium.Icon(color="black", icon="home")).add_to(m)
     folium.LayerControl(collapsed=False).add_to(m)
+    n_camiones = max((len(rutas) for rutas in soluciones.values()), default=0)
+    m.get_root().html.add_child(folium.Element(_leyenda_trazos(n_camiones)))
     return m

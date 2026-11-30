@@ -2,6 +2,7 @@
 
 Ejecutar con:  streamlit run app.py
 """
+import altair as alt                 # ya viene instalado con Streamlit
 import pandas as pd
 import streamlit as st
 
@@ -76,6 +77,48 @@ def tarjetas_resumen(resultados):
             if not diferencia:
                 color = "off"                      # sin cambio: sin flecha ni color
         columna.metric(etiqueta, numero(propio[clave], decimales), delta, delta_color=color)
+
+
+def graficos_comparacion(resultados):
+    """Barras por método de distancia, combustible y fitness, con los colores del mapa.
+
+    Solo entran los métodos factibles (los que dibuja el mapa) y en el mismo orden, así cada
+    método conserva su color. Arriba queda el mejor valor: menos es mejor.
+    """
+    factibles = {n: r["metricas"] for n, r in resultados.items()
+                 if r is not None and r["metricas"]["factible"]}
+    if not factibles:
+        return
+    colores = mapas.colores_por_metodo(factibles)
+    tabla = pd.DataFrame([{"Método": n, **m} for n, m in factibles.items()])
+    cifras = (("distancia", "Distancia (km)"), ("combustible", "Combustible (L)"),
+              ("fitness", "Fitness"))
+    for columna, (clave, titulo) in zip(st.columns(3), cifras):
+        base = alt.Chart(tabla).encode(
+            y=alt.Y("Método:N", sort="x", title=None, axis=alt.Axis(labelLimit=220)),
+            x=alt.X(f"{clave}:Q", title=titulo))
+        barras = base.mark_bar().encode(
+            color=alt.Color("Método:N", legend=None,
+                            scale=alt.Scale(domain=list(colores), range=list(colores.values()))),
+            tooltip=["Método:N", alt.Tooltip(f"{clave}:Q", title=titulo, format=".2f")])
+        valores = base.mark_text(align="left", dx=3, color="#9a9a9a").encode(
+            text=alt.Text(f"{clave}:Q", format=".1f"))
+        columna.altair_chart((barras + valores).properties(height=26 * len(tabla) + 30),
+                             width="stretch")
+
+
+def tabla_comparacion(resultados):
+    """Tabla comparativa con el mejor valor de cada columna resaltado (menos es mejor)."""
+    tabla = pl.filas_comparacion(resultados, completo=True).round(2)
+    estilo = tabla.style
+    factibles = tabla.index[tabla["Estado"] == "Factible"]
+    columnas = [c for c in ("Distancia (km)", "Combustible estimado (L)",
+                            "Tiempo acumulado (h)", "Fitness") if c in tabla]
+    if len(factibles) and columnas:
+        estilo = estilo.highlight_min(
+            subset=pd.IndexSlice[factibles, columnas],
+            props="background-color: rgba(46, 160, 67, 0.45); font-weight: 600")
+    return estilo
 
 
 def mapa_y_hoja(G, plan, clave):
@@ -195,9 +238,9 @@ def sin_resultados():
 with tab_mapa:
     if plan:
         tarjetas_resumen(plan["resultados"])
-        st.caption("Activa las capas por método: cada color es un método y el tipo de trazo "
-                   "(continuo o segmentado) distingue a sus camiones. Solo se dibujan las "
-                   "rutas factibles.")
+        st.caption("Activa las capas por método: cada color es un método y el trazo (continuo, "
+                   "segmentado…) distingue a sus camiones, según el cuadro «Trazo por camión» "
+                   "del mapa. Solo se dibujan las rutas factibles.")
         st.iframe(plan["mapa"], height=560)
     else:
         sin_resultados()
@@ -205,7 +248,10 @@ with tab_mapa:
 with tab_resultados:
     if plan:
         resultados = plan["resultados"]
-        st.dataframe(pl.filas_comparacion(resultados, completo=True).round(2), hide_index=True)
+        graficos_comparacion(resultados)
+        st.dataframe(tabla_comparacion(resultados), hide_index=True)
+        st.caption("En verde, el mejor valor de cada columna entre los métodos factibles "
+                   "(menos es mejor).")
         for nombre, r in resultados.items():
             if r is None:
                 st.warning(f"{nombre} no devolvió una solución.")
@@ -248,6 +294,10 @@ with tab_hoja:
 with tab_semana:
     resumen = pd.DataFrame(calendario.resumen_semanal(tabla_sectores))
     st.caption("Carga programada por día")
+    if tipo == calendario.AVANCE:
+        st.info("Con el calendario «Avance 2 (lunes pico)» todos los sectores se visitan el "
+                "lunes, por eso la carga se concentra ahí. Elige un calendario balanceado en el "
+                "panel lateral para repartirla durante la semana.")
     st.bar_chart(resumen, x="Día", y="Demanda (kg)", sort=False)
     st.dataframe(resumen, hide_index=True)
     st.caption("Planifica los siete días con los mismos parámetros. Puede tardar varios minutos.")

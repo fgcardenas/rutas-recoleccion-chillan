@@ -72,6 +72,24 @@ def test_app_muestra_tarjetas_frente_a_la_ruta_base():
     assert "%" in at.metric[3].delta                  # el fitness se compara en porcentaje
 
 
+def test_app_comparacion_incluye_graficos_por_metodo():
+    at = abrir()
+    selector(at, "Día").set_value("Lunes").run()
+    pulsar(at, "Generar rutas")
+    assert not at.exception and not at.error
+    especificaciones = " ".join(g.proto.spec for g in at.get("vega_lite_chart"))
+    for titulo in ("Distancia (km)", "Combustible (L)"):     # solo los usan los gráficos de barras
+        assert titulo in especificaciones
+    assert len(comparacion(at)) == 6                        # la tabla sigue mostrando los 6 métodos
+
+
+def test_app_semana_explica_el_calendario_de_los_avances():
+    at = abrir()
+    assert not any("se concentra" in i.value for i in at.info)      # calendario balanceado
+    selector(at, "Calendario").set_value("Avance 2 (lunes pico)").run()
+    assert any("se concentra" in i.value for i in at.info)
+
+
 def test_app_semana_deja_disponibles_los_dias():
     at = abrir()
     pulsar(at, "Generar semana")
