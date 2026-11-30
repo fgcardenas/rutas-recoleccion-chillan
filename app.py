@@ -11,7 +11,7 @@ from rutas import planificador as pl
 
 # Los métodos se muestran con los nombres de planificador.py: son los mismos del README y de
 # los CSV de resultados (antes la interfaz los renombraba, p. ej. "Algoritmo genético").
-GENETICOS = (pl.HIBRIDO, pl.HIBRIDO_D, pl.AG_BASE)
+MAX_PLANES = 21        # tres semanas de siete días: cada plan guarda mapas HTML en memoria
 ELEGIR_DIAS = "Balanceado: elegir días"
 CALENDARIOS = {
     "Balanceado: lunes a sábado": (calendario.BALANCEADO, config.DIAS_SEMANA[:6]),
@@ -39,6 +39,11 @@ def numero(valor, decimales=0):
     return texto.replace(",", "_").replace(".", ",").replace("_", ".")
 
 
+def corto(valor):
+    """Número con coma decimal y sin ceros sobrantes: 2,0 se muestra 2 y 0,450 se muestra 0,45."""
+    return numero(valor, 2).rstrip("0").rstrip(",") if valor % 1 else numero(valor)
+
+
 def armar_plan(G, P, seleccion, nodos, resueltos):
     """Guarda lo necesario para mostrar un día ya resuelto."""
     factibles = {n: r["rutas"] for n, r in resueltos.items()
@@ -46,6 +51,14 @@ def armar_plan(G, P, seleccion, nodos, resueltos):
     seleccion = seleccion.assign(frecuencia=seleccion["frecuencia"].astype(int))
     mapa = mapas.mapa_metodos(G, factibles, seleccion, nodos).get_root().render()
     return dict(P=P, seleccion=seleccion, nodos=nodos, resultados=resueltos, mapa=mapa)
+
+
+def guardar_plan(clave, plan):
+    """Guarda un plan y descarta los más antiguos si ya hay demasiados (cada uno pesa en memoria)."""
+    planes = st.session_state.planes
+    planes[clave] = plan
+    while len(planes) > MAX_PLANES:
+        planes.pop(next(iter(planes)))               # los diccionarios conservan el orden de entrada
 
 
 def tarjetas_resumen(resultados):
@@ -121,6 +134,57 @@ def tabla_comparacion(resultados):
     return estilo
 
 
+def curvas_convergencia(resultados):
+    """Convergencia de los algoritmos genéticos: mejor fitness encontrado en el tiempo.
+
+    El AG base y el híbrido minimizan el mismo fitness y comparten gráfico. La variante de solo
+    distancia optimiza kilómetros, así que va en otro gráfico para no mezclar unidades. El eje
+    horizontal puede ser el tiempo o la generación; el tiempo es el comparable, porque una
+    generación del híbrido incluye búsqueda local y cuesta mucho más que una del AG base.
+    """
+    eje = st.radio("Eje horizontal", ["Tiempo (s)", "Generación"], horizontal=True)
+    con_media = st.checkbox("Mostrar también el fitness medio de la población")
+    campo_x = "t" if eje == "Tiempo (s)" else "gen"
+    factibles = {n: r for n, r in resultados.items() if r is not None and r["metricas"]["factible"]}
+    colores = mapas.colores_por_metodo(factibles)           # los mismos colores que el mapa
+    grupos = (("Fitness", (pl.HIBRIDO, pl.AG_BASE)),
+              ("Kilómetros (variante de solo distancia)", (pl.HIBRIDO_D,)))
+    se_dibujo = False
+    for titulo_y, nombres in grupos:
+        filas = []
+        for nombre in nombres:
+            log = (resultados.get(nombre) or {}).get("logbook")
+            if log is None:                                # método no elegido o un solo sector
+                continue
+            series = (("Mejor", "min"), ("Medio", "avg")) if con_media else (("Mejor", "min"),)
+            for serie, campo in series:
+                filas += [{"Método": nombre, "Serie": serie, "X": x, "Valor": y}
+                          for x, y in zip(log.select(campo_x), log.select(campo))]
+        if not filas:
+            continue
+        se_dibujo = True
+        tabla = pd.DataFrame(filas)
+        usados = [n for n in colores if n in set(tabla["Método"])]
+        # Una curva casi plana sin el cero en el eje queda con una sola marca ilegible.
+        casi_plana = tabla["Valor"].max() - tabla["Valor"].min() < 0.01 * abs(tabla["Valor"].max())
+        grafico = alt.Chart(tabla).mark_line().encode(
+            x=alt.X("X:Q", title=eje),
+            y=alt.Y("Valor:Q", title=titulo_y, scale=alt.Scale(zero=bool(casi_plana))),
+            color=alt.Color("Método:N", legend=alt.Legend(orient="top", title=None),
+                            scale=alt.Scale(domain=usados, range=[colores[n] for n in usados])),
+            strokeDash=alt.StrokeDash(           # la leyenda de trazos solo si hay dos series
+                "Serie:N", legend=alt.Legend(orient="top", title=None) if con_media else None,
+                scale=alt.Scale(domain=["Mejor", "Medio"], range=[[1, 0], [4, 3]])),
+            tooltip=["Método:N", "Serie:N", alt.Tooltip("X:Q", title=eje, format=".2f"),
+                     alt.Tooltip("Valor:Q", title=titulo_y, format=".2f")])
+        st.altair_chart(grafico.properties(height=320), width="stretch")
+    if not se_dibujo:
+        st.info("Elige el AG base o el AG híbrido para ver su convergencia.")
+    st.caption("Mejor fitness encontrado hasta cada instante: cuanto antes baja, más rápido "
+               "converge. Con la generación en el eje, el AG base y el híbrido no son "
+               "comparables: una generación del híbrido incluye búsqueda local.")
+
+
 def mapa_y_hoja(G, plan, clave):
     """Mapa por camión y hoja de ruta del método que se elija."""
     factibles = {n: r for n, r in plan["resultados"].items()
@@ -131,8 +195,18 @@ def mapa_y_hoja(G, plan, clave):
     metodo = st.selectbox("Método", list(factibles), key=f"metodo_{clave}")
     rutas = factibles[metodo]["rutas"]
     st.caption("Cada color es un camión y el número indica el orden de visita.")
-    mapa = mapas.mapa_rutas(G, rutas, plan["seleccion"], plan["nodos"]).get_root().render()
+    # El mapa se guarda en el plan: dibujarlo recalcula los caminos por las calles, y no hay
+    # por qué repetirlo en cada interacción con la pestaña.
+    guardados = plan.setdefault("mapas_hoja", {})
+    if metodo not in guardados:
+        guardados[metodo] = mapas.mapa_rutas(
+            G, rutas, plan["seleccion"], plan["nodos"]).get_root().render()
+    mapa = guardados[metodo]
     st.iframe(mapa, height=560)
+    st.markdown("**Resumen por camión**")
+    st.dataframe(pl.resumen_camiones(plan["P"], rutas).round(2), hide_index=True,
+                 column_config={"Ocupación (%)": st.column_config.ProgressColumn(
+                     "Ocupación", format="%.0f %%", min_value=0, max_value=100)})
     hoja = pl.detalle_rutas(plan["P"], plan["seleccion"], rutas)
     for camion, grupo in hoja.groupby("Camión"):
         st.markdown(f"**Camión {camion}**")
@@ -181,6 +255,25 @@ with st.sidebar.container(border=True):
         poblacion_h = st.slider("Población del híbrido", 10, 80, config.HP_HIBRIDO["pop"], step=5)
         mutacion_h = st.slider("Probabilidad de mutación del híbrido", 0.0, 1.0,
                                config.HP_HIBRIDO["mutpb"], step=0.05)
+    with st.expander("Avanzado: fitness y consumo"):
+        peso_km = st.number_input("Peso de cada km", 0.0, 100.0, float(config.PESOS[0]), step=0.5)
+        peso_litros = st.number_input("Peso de cada litro", 0.0, 100.0, float(config.PESOS[1]),
+                                      step=0.5)
+        peso_horas = st.number_input("Peso de cada hora", 0.0, 100.0, float(config.PESOS[2]),
+                                     step=0.5)
+        consumo_vacio = st.number_input("Consumo con el camión vacío (L/km)", 0.0, 5.0,
+                                        config.C0, step=0.05)
+        aumento_carga = st.number_input("Aumento de consumo a plena carga", 0.0, 2.0,
+                                        config.ALPHA, step=0.05, help="0,30 equivale a +30 %.")
+        pesos = (peso_km, peso_litros, peso_horas)
+        st.caption(f"fitness = {corto(peso_km)} × km + {corto(peso_litros)} × litros + "
+                   f"{corto(peso_horas)} × horas + penalizaciones. "
+                   f"litros = km × {corto(consumo_vacio)} × "
+                   f"(1 + {corto(aumento_carga)} × carga / capacidad).")
+        if (pesos, consumo_vacio, aumento_carga) != (tuple(map(float, config.PESOS)),
+                                                      config.C0, config.ALPHA):
+            st.warning("Con valores distintos de los del proyecto (1, 2 y 5; 0,45 y 0,30) los "
+                       "resultados no son comparables con los publicados en el README.")
     ejecutar = st.button("Generar rutas", type="primary")
 
 try:
@@ -198,7 +291,7 @@ config_ag = {
 # Identifica una combinación de parámetros: así nunca se muestran resultados de otra.
 parametros = (nombre_calendario, tuple(dias_laborales), flota, capacidad, poblacion, generaciones,
               cruce, mutacion, semilla, tuple(metodos), limite, poblacion_h, mutacion_h,
-              estado.version_sectores)
+              pesos, consumo_vacio, aumento_carga, estado.version_sectores)
 clave_dia = (dia, *parametros)
 seleccion = calendario.sectores_del_dia(tabla_sectores, dia)
 
@@ -206,13 +299,21 @@ if ejecutar:
     if not metodos:
         st.error("Elige al menos un método.")
     elif not seleccion.empty:
-        with st.spinner("Calculando rutas y comparando métodos…"):
+        with st.status("Preparando el problema…", expanded=True) as avance:
             try:
-                P, nodos = pl.crear_problema(G, seleccion, deposito, flota, capacidad)
-                resueltos = {m: pl.resolver(P, m, semilla, config_ag.get(m), limite)
-                             for m in metodos}
-                estado.planes[clave_dia] = armar_plan(G, P, seleccion, nodos, resueltos)
+                P, nodos = pl.crear_problema(G, seleccion, deposito, flota, capacidad, pesos,
+                                             consumo_vacio, aumento_carga)
+                resueltos = {}
+                for i, m in enumerate(metodos, 1):
+                    avance.update(label=f"Calculando {i} de {len(metodos)}: {m}")
+                    resueltos[m] = pl.resolver(P, m, semilla, config_ag.get(m), limite)
+                    segundos = resueltos[m]["cpu_s"] if resueltos[m] else 0.0
+                    st.write(f"{m}: listo en {numero(segundos, 1)} s")
+                avance.update(label="Dibujando los mapas…")
+                guardar_plan(clave_dia, armar_plan(G, P, seleccion, nodos, resueltos))
+                avance.update(label="Rutas generadas", state="complete", expanded=False)
             except ValueError as error:
+                avance.update(label="No se pudieron generar las rutas", state="error")
                 st.error(str(error))
 
 # ---------------------------------------------------------------- Contenido
@@ -271,17 +372,7 @@ with tab_resultados:
 
 with tab_curva:
     if plan:
-        for nombre in GENETICOS:
-            log = (plan["resultados"].get(nombre) or {}).get("logbook")
-            if log is None:                   # método no elegido o un solo sector
-                continue
-            st.caption(nombre)
-            curva = pd.DataFrame({"Generación": log.select("gen"),
-                                  "Mejor fitness": log.select("min"),
-                                  "Fitness medio": log.select("avg")}).set_index("Generación")
-            st.line_chart(curva)
-        if pl.HIBRIDO_D in plan["resultados"]:
-            st.caption("En la variante de solo distancia, el fitness de la curva son kilómetros.")
+        curvas_convergencia(plan["resultados"])
     else:
         sin_resultados()
 
@@ -307,12 +398,13 @@ with tab_semana:
             tabla, detalle = pl.planificar_semana(
                 G, estado.sectores, deposito, tipo, dias_laborales, tuple(metodos), semilla,
                 flota, capacidad, config_ag, limite,
-                progreso=lambda avance, d: barra.progress(avance, f"Calculando: {d}"))
+                progreso=lambda avance, d: barra.progress(avance, f"Calculando: {d}"),
+                pesos=pesos, c0=consumo_vacio, alpha=aumento_carga)
             estado.semanas[parametros] = tabla
             # Cada día queda disponible al cambiarlo en el panel, sin volver a calcular.
             for d, info in detalle.items():
-                estado.planes[(d, *parametros)] = armar_plan(
-                    G, info["problema"], info["seleccion"], info["nodos"], info["resultados"])
+                guardar_plan((d, *parametros), armar_plan(
+                    G, info["problema"], info["seleccion"], info["nodos"], info["resultados"]))
             st.rerun()
         except ValueError as error:
             st.error(str(error))
@@ -363,6 +455,32 @@ with tab_sectores:
         estado.planes.clear()
         estado.semanas.clear()
         st.rerun()
+    with st.expander("Cargar sectores desde un CSV"):
+        st.caption("Columnas: sector (opcional), lat, lon, demanda_kg y frecuencia (1 a 3). "
+                   "Sirve coma o punto y coma como separador, y coma decimal. Cada punto se "
+                   f"ubica en el nodo más cercano de la red vial de Chillán. Máximo "
+                   f"{datos.MAX_SECTORES_CSV} sectores.")
+        st.download_button("Descargar plantilla (con los sectores actuales)",
+                           estado.sectores.drop(columns="nodo").to_csv(index=False),
+                           "sectores.csv", "text/csv")
+        archivo = st.file_uploader("Archivo CSV", type="csv",
+                                   key=f"csv_sectores_{estado.version_sectores}")
+        if archivo is not None:
+            try:
+                del_csv, avisos = datos.leer_sectores_csv(archivo.getvalue(), G)
+            except ValueError as error:
+                st.error(str(error))
+            else:
+                for aviso in avisos:
+                    st.warning(aviso)
+                st.caption(f"{len(del_csv)} sectores leídos.")
+                st.dataframe(del_csv.drop(columns="nodo"), hide_index=True)
+                if st.button("Usar estos sectores"):
+                    estado.sectores = del_csv
+                    estado.version_sectores += 1
+                    estado.planes.clear()
+                    estado.semanas.clear()
+                    st.rerun()
     st.caption("Calendario resultante")
     vista = pd.DataFrame({"Sector": tabla_sectores["sector"]})
     for d in config.DIAS_SEMANA:

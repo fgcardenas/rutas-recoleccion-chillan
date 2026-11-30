@@ -11,6 +11,7 @@ from rutas.busqueda_local import BusquedaLocal
 from rutas.exacto import contar_grupos, resolver_exacto
 from rutas.hibrido import ejecutar_hibrido
 from rutas.instancias import cargar_instancia
+from rutas.planificador import resumen_camiones
 from rutas.problema import evaluar_rutas
 from rutas.split import split
 
@@ -49,6 +50,17 @@ def test_split_coincide_con_la_evaluacion(pequeno):
         rutas, costo = split(perm, pequeno)
         assert visita_todo(rutas, pequeno.n)
         assert costo == pytest.approx(evaluar_rutas(rutas, pequeno)["fitness"])
+
+
+def test_resumen_camiones_suma_al_total_de_la_solucion(pequeno):
+    rutas = vecino_mas_cercano(pequeno)
+    resumen = resumen_camiones(pequeno, rutas)
+    total = evaluar_rutas(rutas, pequeno)
+    assert len(resumen) == len(rutas) and resumen["Sectores"].sum() == pequeno.n
+    assert resumen["Distancia (km)"].sum() == pytest.approx(total["distancia"])
+    assert resumen["Combustible (L)"].sum() == pytest.approx(total["combustible"])
+    assert resumen["Tiempo (h)"].sum() == pytest.approx(total["tiempo_h"])
+    assert (resumen["Ocupación (%)"] <= 100).all()        # el vecino más cercano respeta la capacidad
 
 
 def test_busqueda_local_no_empeora_y_respeta_capacidad(pequeno):
