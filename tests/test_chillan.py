@@ -30,6 +30,28 @@ def test_hibrido_alcanza_el_optimo_del_lunes(chillan):
     assert m["factible"] and m["fitness"] == pytest.approx(111.898, abs=0.01)
 
 
+def test_pesos_y_consumo_llegan_al_problema(chillan):
+    P = pl.escenario(*chillan, "Lunes", calendario.AVANCE, pesos=(1, 0, 0), c0=0.6, alpha=0.0)[0]
+    assert P.pesos == (1, 0, 0) and P.c0 == 0.6 and P.alpha == 0.0
+    m = pl.resolver(P, pl.VECINO)["metricas"]
+    assert m["combustible"] == pytest.approx(m["distancia"] * 0.6)   # sin aumento por la carga
+    assert m["fitness"] == pytest.approx(m["distancia"])             # solo cuentan los km
+
+
+@pytest.mark.parametrize("cambio", [dict(pesos=(-1, 2, 5)), dict(pesos=(0, 0, 0)),
+                                    dict(c0=-0.1), dict(alpha=-0.5)])
+def test_rechaza_pesos_y_consumo_invalidos(chillan, cambio):
+    with pytest.raises(ValueError):
+        pl.escenario(*chillan, "Lunes", calendario.AVANCE, **cambio)
+
+
+def test_la_semana_usa_los_pesos_elegidos(chillan):
+    _, detalle = pl.planificar_semana(*chillan, tipo=calendario.AVANCE, metodos=(pl.VECINO,),
+                                      pesos=(1, 0, 0), c0=0.5, alpha=0.1)
+    assert detalle and all(d["problema"].pesos == (1, 0, 0) and d["problema"].c0 == 0.5
+                           and d["problema"].alpha == 0.1 for d in detalle.values())
+
+
 @pytest.mark.parametrize("dias", [5, 6, 7])
 def test_calendario_balanceado(chillan, dias):
     sectores = chillan[1]

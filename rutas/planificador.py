@@ -21,10 +21,21 @@ METODOS = (HIBRIDO, HIBRIDO_D, AG_BASE, VECINO, ORTOOLS, ORTOOLS_P)
 
 
 def crear_problema(G, seleccion, deposito, flota=config.N_CAMIONES,
-                   capacidad=config.CAPACIDAD_KG, pesos=config.PESOS):
-    """CVRP de un día a partir de los sectores seleccionados. Devuelve (problema, nodos)."""
+                   capacidad=config.CAPACIDAD_KG, pesos=config.PESOS, c0=config.C0,
+                   alpha=config.ALPHA):
+    """CVRP de un día a partir de los sectores seleccionados. Devuelve (problema, nodos).
+
+    ``pesos`` son los de (km, litros, horas) del fitness; ``c0`` es el consumo en L/km con el
+    camión vacío y ``alpha`` el aumento de consumo a plena carga (0,30 = +30 %).
+    """
     if seleccion.empty:
         raise ValueError("No hay sectores programados para este día.")
+    if min(pesos) < 0 or sum(pesos) <= 0:
+        raise ValueError("Los pesos del fitness no pueden ser negativos y al menos uno debe "
+                         "ser mayor que cero.")
+    if c0 < 0 or alpha < 0:
+        raise ValueError("El consumo base y el aumento de consumo por carga no pueden ser "
+                         "negativos.")
     demandas = seleccion["demanda_kg"]
     if demandas.max() > capacidad:
         raise ValueError("Hay un sector cuya demanda supera la capacidad de un camión.")
@@ -34,7 +45,7 @@ def crear_problema(G, seleccion, deposito, flota=config.N_CAMIONES,
     nodos = [deposito] + seleccion["nodo"].tolist()
     D, T = matrices(G, nodos)
     P = Problema(D, T, [0] + demandas.tolist(), capacidad, flota, pesos=pesos,
-                 c0=config.C0, alpha=config.ALPHA, t_serv=config.T_SERVICIO_H)
+                 c0=c0, alpha=alpha, t_serv=config.T_SERVICIO_H)
     return P, nodos
 
 
@@ -160,11 +171,13 @@ def resumen_camiones(P, rutas):
 def planificar_semana(G, sectores, deposito, tipo=calendario.BALANCEADO,
                       dias_laborales=config.DIAS_LABORALES, metodos=METODOS, semilla=0,
                       flota=config.N_CAMIONES, capacidad=config.CAPACIDAD_KG, config_ag=None,
-                      limite_ortools=config.LIMITE_ORTOOLS_S, progreso=None):
+                      limite_ortools=config.LIMITE_ORTOOLS_S, progreso=None,
+                      pesos=config.PESOS, c0=config.C0, alpha=config.ALPHA):
     """Resuelve cada día de la semana con cada método.
 
     Devuelve (tabla por día y método, {día: detalle}). Los días sin sectores aparecen con
-    cero kilómetros para que la semana quede completa.
+    cero kilómetros para que la semana quede completa. ``pesos``, ``c0`` y ``alpha`` son los
+    de ``crear_problema``.
     """
     tabla = calendario.asignar_dias(sectores, tipo, dias_laborales)
     filas, detalle = [], {}
@@ -179,7 +192,7 @@ def planificar_semana(G, sectores, deposito, tipo=calendario.BALANCEADO,
                        "Combustible (L)": 0.0, "Tiempo acumulado (h)": 0.0, "Camiones": 0,
                        "Fitness": 0.0, "Ejecución (s)": 0.0} for m in metodos]
             continue
-        P, nodos = crear_problema(G, seleccion, deposito, flota, capacidad)
+        P, nodos = crear_problema(G, seleccion, deposito, flota, capacidad, pesos, c0, alpha)
         resultados = {m: resolver(P, m, semilla, (config_ag or {}).get(m), limite_ortools)
                       for m in metodos}
         for fila in filas_comparacion(resultados).to_dict("records"):

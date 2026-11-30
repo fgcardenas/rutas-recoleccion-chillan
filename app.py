@@ -39,6 +39,11 @@ def numero(valor, decimales=0):
     return texto.replace(",", "_").replace(".", ",").replace("_", ".")
 
 
+def corto(valor):
+    """Número con coma decimal y sin ceros sobrantes: 2,0 se muestra 2 y 0,450 se muestra 0,45."""
+    return numero(valor, 2).rstrip("0").rstrip(",") if valor % 1 else numero(valor)
+
+
 def armar_plan(G, P, seleccion, nodos, resueltos):
     """Guarda lo necesario para mostrar un día ya resuelto."""
     factibles = {n: r["rutas"] for n, r in resueltos.items()
@@ -250,6 +255,25 @@ with st.sidebar.container(border=True):
         poblacion_h = st.slider("Población del híbrido", 10, 80, config.HP_HIBRIDO["pop"], step=5)
         mutacion_h = st.slider("Probabilidad de mutación del híbrido", 0.0, 1.0,
                                config.HP_HIBRIDO["mutpb"], step=0.05)
+    with st.expander("Avanzado: fitness y consumo"):
+        peso_km = st.number_input("Peso de cada km", 0.0, 100.0, float(config.PESOS[0]), step=0.5)
+        peso_litros = st.number_input("Peso de cada litro", 0.0, 100.0, float(config.PESOS[1]),
+                                      step=0.5)
+        peso_horas = st.number_input("Peso de cada hora", 0.0, 100.0, float(config.PESOS[2]),
+                                     step=0.5)
+        consumo_vacio = st.number_input("Consumo con el camión vacío (L/km)", 0.0, 5.0,
+                                        config.C0, step=0.05)
+        aumento_carga = st.number_input("Aumento de consumo a plena carga", 0.0, 2.0,
+                                        config.ALPHA, step=0.05, help="0,30 equivale a +30 %.")
+        pesos = (peso_km, peso_litros, peso_horas)
+        st.caption(f"fitness = {corto(peso_km)} × km + {corto(peso_litros)} × litros + "
+                   f"{corto(peso_horas)} × horas + penalizaciones. "
+                   f"litros = km × {corto(consumo_vacio)} × "
+                   f"(1 + {corto(aumento_carga)} × carga / capacidad).")
+        if (pesos, consumo_vacio, aumento_carga) != (tuple(map(float, config.PESOS)),
+                                                      config.C0, config.ALPHA):
+            st.warning("Con valores distintos de los del proyecto (1, 2 y 5; 0,45 y 0,30) los "
+                       "resultados no son comparables con los publicados en el README.")
     ejecutar = st.button("Generar rutas", type="primary")
 
 try:
@@ -267,7 +291,7 @@ config_ag = {
 # Identifica una combinación de parámetros: así nunca se muestran resultados de otra.
 parametros = (nombre_calendario, tuple(dias_laborales), flota, capacidad, poblacion, generaciones,
               cruce, mutacion, semilla, tuple(metodos), limite, poblacion_h, mutacion_h,
-              estado.version_sectores)
+              pesos, consumo_vacio, aumento_carga, estado.version_sectores)
 clave_dia = (dia, *parametros)
 seleccion = calendario.sectores_del_dia(tabla_sectores, dia)
 
@@ -277,7 +301,8 @@ if ejecutar:
     elif not seleccion.empty:
         with st.status("Preparando el problema…", expanded=True) as avance:
             try:
-                P, nodos = pl.crear_problema(G, seleccion, deposito, flota, capacidad)
+                P, nodos = pl.crear_problema(G, seleccion, deposito, flota, capacidad, pesos,
+                                             consumo_vacio, aumento_carga)
                 resueltos = {}
                 for i, m in enumerate(metodos, 1):
                     avance.update(label=f"Calculando {i} de {len(metodos)}: {m}")
@@ -373,7 +398,8 @@ with tab_semana:
             tabla, detalle = pl.planificar_semana(
                 G, estado.sectores, deposito, tipo, dias_laborales, tuple(metodos), semilla,
                 flota, capacidad, config_ag, limite,
-                progreso=lambda avance, d: barra.progress(avance, f"Calculando: {d}"))
+                progreso=lambda avance, d: barra.progress(avance, f"Calculando: {d}"),
+                pesos=pesos, c0=consumo_vacio, alpha=aumento_carga)
             estado.semanas[parametros] = tabla
             # Cada día queda disponible al cambiarlo en el panel, sin volver a calcular.
             for d, info in detalle.items():
@@ -429,6 +455,32 @@ with tab_sectores:
         estado.planes.clear()
         estado.semanas.clear()
         st.rerun()
+    with st.expander("Cargar sectores desde un CSV"):
+        st.caption("Columnas: sector (opcional), lat, lon, demanda_kg y frecuencia (1 a 3). "
+                   "Sirve coma o punto y coma como separador, y coma decimal. Cada punto se "
+                   f"ubica en el nodo más cercano de la red vial de Chillán. Máximo "
+                   f"{datos.MAX_SECTORES_CSV} sectores.")
+        st.download_button("Descargar plantilla (con los sectores actuales)",
+                           estado.sectores.drop(columns="nodo").to_csv(index=False),
+                           "sectores.csv", "text/csv")
+        archivo = st.file_uploader("Archivo CSV", type="csv",
+                                   key=f"csv_sectores_{estado.version_sectores}")
+        if archivo is not None:
+            try:
+                del_csv, avisos = datos.leer_sectores_csv(archivo.getvalue(), G)
+            except ValueError as error:
+                st.error(str(error))
+            else:
+                for aviso in avisos:
+                    st.warning(aviso)
+                st.caption(f"{len(del_csv)} sectores leídos.")
+                st.dataframe(del_csv.drop(columns="nodo"), hide_index=True)
+                if st.button("Usar estos sectores"):
+                    estado.sectores = del_csv
+                    estado.version_sectores += 1
+                    estado.planes.clear()
+                    estado.semanas.clear()
+                    st.rerun()
     st.caption("Calendario resultante")
     vista = pd.DataFrame({"Sector": tabla_sectores["sector"]})
     for d in config.DIAS_SEMANA:

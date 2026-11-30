@@ -125,7 +125,7 @@ def mapa_metodos(G, soluciones, seleccion, nodos):
     for _, f in seleccion.iterrows():
         folium.CircleMarker((f["lat"], f["lon"]), radius=5, color="#222", fill=True,
                             fill_color="#fff", fill_opacity=1,
-                            tooltip=f"{f['sector']} · {f['demanda_kg']} kg · "
+                            tooltip=f"{escape(str(f['sector']))} · {f['demanda_kg']} kg · "
                                     f"{f['frecuencia']}x/sem").add_to(m)
     folium.Marker((G.nodes[nodos[0]]["y"], G.nodes[nodos[0]]["x"]), tooltip="Depósito",
                   icon=folium.Icon(color="black", icon="home")).add_to(m)
