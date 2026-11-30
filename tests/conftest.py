@@ -6,8 +6,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from rutas import config                      # noqa: E402
-from rutas.problema import Problema           # noqa: E402
+from rutas import config  # noqa: E402
+from rutas.problema import Problema  # noqa: E402
 
 
 def problema_aleatorio(n=7, K=3, Q=100, semilla=0):
