@@ -24,7 +24,9 @@ def test_cifras_publicadas_en_el_avance_2(chillan):
 
 def test_hibrido_alcanza_el_optimo_del_lunes(chillan):
     P = pl.escenario(*chillan, "Lunes", calendario.AVANCE)[0]
-    m = pl.resolver(P, pl.HIBRIDO, config_ag={"limite_s": 8.0})["metricas"]
+    # Sin límite de tiempo el resultado depende solo de la semilla, no de la velocidad del
+    # equipo. La búsqueda termina sola por paciencia (40 generaciones sin mejora, unos 6 s).
+    m = pl.resolver(P, pl.HIBRIDO, config_ag={"limite_s": None})["metricas"]
     assert m["factible"] and m["fitness"] == pytest.approx(111.898, abs=0.01)
 
 

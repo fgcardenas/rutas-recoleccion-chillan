@@ -57,6 +57,8 @@ Sirve para saber cuánto falta para la mejor solución posible; no forma parte d
 
 Si el solver termina, el valor es el **óptimo demostrado**. La memoria crece exponencialmente, así que solo se usa hasta 26 sectores.
 
+La memoria depende de cuántos grupos caben en un camión, que crece con la capacidad: con 9.000 kg el lunes tiene 2,37 millones de grupos (unos 0,9 GB de RAM pico medidos); con 12.000 kg, 11 millones (unos 2,1 GB). Por eso `resolver_exacto` cuenta los grupos antes de reservar memoria y lanza un `ValueError` si superan `max_grupos` (12 millones por defecto, ajustable).
+
 ## 7. Calendario semanal (`rutas/calendario.py`)
 
 Cada sector se visita 1, 2 o 3 veces por semana.

@@ -2,22 +2,16 @@
 
 Ejecutar con:  streamlit run app.py
 """
+import altair as alt                 # ya viene instalado con Streamlit
 import pandas as pd
 import streamlit as st
 
 from rutas import calendario, config, datos, grafo, mapas
 from rutas import planificador as pl
 
-# Nombre con que se muestra cada método en la interfaz.
-METODOS = {
-    pl.HIBRIDO: "AG híbrido",
-    pl.HIBRIDO_D: "AG híbrido (solo distancia)",
-    pl.AG_BASE: "Algoritmo genético",
-    pl.VECINO: "Vecino más cercano",
-    pl.ORTOOLS: "OR-Tools",
-    pl.ORTOOLS_P: "OR-Tools (ponderado)",
-}
-GENETICOS = (METODOS[pl.HIBRIDO], METODOS[pl.HIBRIDO_D], METODOS[pl.AG_BASE])
+# Los métodos se muestran con los nombres de planificador.py: son los mismos del README y de
+# los CSV de resultados (antes la interfaz los renombraba, p. ej. "Algoritmo genético").
+GENETICOS = (pl.HIBRIDO, pl.HIBRIDO_D, pl.AG_BASE)
 ELEGIR_DIAS = "Balanceado: elegir días"
 CALENDARIOS = {
     "Balanceado: lunes a sábado": (calendario.BALANCEADO, config.DIAS_SEMANA[:6]),
@@ -39,14 +33,92 @@ def cargar_datos():
     return G, sectores, deposito
 
 
+def numero(valor, decimales=0):
+    """Formato chileno: punto para los miles y coma para los decimales (9.000 · 44,7)."""
+    texto = f"{valor:,.{decimales}f}"
+    return texto.replace(",", "_").replace(".", ",").replace("_", ".")
+
+
 def armar_plan(G, P, seleccion, nodos, resueltos):
     """Guarda lo necesario para mostrar un día ya resuelto."""
-    resultados = {METODOS[m]: r for m, r in resueltos.items()}
-    factibles = {n: r["rutas"] for n, r in resultados.items()
+    factibles = {n: r["rutas"] for n, r in resueltos.items()
                  if r is not None and r["metricas"]["factible"]}
     seleccion = seleccion.assign(frecuencia=seleccion["frecuencia"].astype(int))
     mapa = mapas.mapa_metodos(G, factibles, seleccion, nodos).get_root().render()
-    return dict(P=P, seleccion=seleccion, nodos=nodos, resultados=resultados, mapa=mapa)
+    return dict(P=P, seleccion=seleccion, nodos=nodos, resultados=resueltos, mapa=mapa)
+
+
+def tarjetas_resumen(resultados):
+    """Cifras del método propuesto y su diferencia con la ruta base (vecino más cercano).
+
+    El método propuesto es el AG híbrido; si no se calculó o no es factible, se usa el
+    primer método factible. Un delta negativo (verde) es una reducción: menos es mejor.
+    """
+    factibles = {n: r["metricas"] for n, r in resultados.items()
+                 if r is not None and r["metricas"]["factible"]}
+    if not factibles:
+        return
+    nombre = pl.HIBRIDO if pl.HIBRIDO in factibles else next(iter(factibles))
+    propio = factibles[nombre]
+    base = factibles.get(pl.VECINO) if nombre != pl.VECINO else None
+    st.markdown(f"**{nombre}**" + (f" frente a la ruta base ({pl.VECINO})" if base else ""))
+    columnas = st.columns(4)
+    cifras = (("Distancia (km)", "distancia", 1), ("Combustible (L)", "combustible", 1),
+              ("Camiones", "camiones", 0), ("Fitness", "fitness", 1))
+    for columna, (etiqueta, clave, decimales) in zip(columnas, cifras):
+        delta, color = None, "inverse"             # "inverse": bajar es bueno (verde)
+        if base and base[clave]:
+            if clave == "camiones":                # cantidad entera: diferencia absoluta
+                diferencia = propio[clave] - base[clave]
+                delta = f"{diferencia:+d} camiones" if diferencia else "igual que la base"
+            else:
+                diferencia = (propio[clave] - base[clave]) / base[clave] * 100
+                delta = ("+" if diferencia > 0 else "") + f"{numero(diferencia, 1)} %"
+            if not diferencia:
+                color = "off"                      # sin cambio: sin flecha ni color
+        columna.metric(etiqueta, numero(propio[clave], decimales), delta, delta_color=color)
+
+
+def graficos_comparacion(resultados):
+    """Barras por método de distancia, combustible y fitness, con los colores del mapa.
+
+    Solo entran los métodos factibles (los que dibuja el mapa) y en el mismo orden, así cada
+    método conserva su color. Arriba queda el mejor valor: menos es mejor.
+    """
+    factibles = {n: r["metricas"] for n, r in resultados.items()
+                 if r is not None and r["metricas"]["factible"]}
+    if not factibles:
+        return
+    colores = mapas.colores_por_metodo(factibles)
+    tabla = pd.DataFrame([{"Método": n, **m} for n, m in factibles.items()])
+    cifras = (("distancia", "Distancia (km)"), ("combustible", "Combustible (L)"),
+              ("fitness", "Fitness"))
+    for columna, (clave, titulo) in zip(st.columns(3), cifras):
+        base = alt.Chart(tabla).encode(
+            y=alt.Y("Método:N", sort="x", title=None, axis=alt.Axis(labelLimit=220)),
+            x=alt.X(f"{clave}:Q", title=titulo))
+        barras = base.mark_bar().encode(
+            color=alt.Color("Método:N", legend=None,
+                            scale=alt.Scale(domain=list(colores), range=list(colores.values()))),
+            tooltip=["Método:N", alt.Tooltip(f"{clave}:Q", title=titulo, format=".2f")])
+        valores = base.mark_text(align="left", dx=3, color="#9a9a9a").encode(
+            text=alt.Text(f"{clave}:Q", format=".1f"))
+        columna.altair_chart((barras + valores).properties(height=26 * len(tabla) + 30),
+                             width="stretch")
+
+
+def tabla_comparacion(resultados):
+    """Tabla comparativa con el mejor valor de cada columna resaltado (menos es mejor)."""
+    tabla = pl.filas_comparacion(resultados, completo=True).round(2)
+    estilo = tabla.style
+    factibles = tabla.index[tabla["Estado"] == "Factible"]
+    columnas = [c for c in ("Distancia (km)", "Combustible estimado (L)",
+                            "Tiempo acumulado (h)", "Fitness") if c in tabla]
+    if len(factibles) and columnas:
+        estilo = estilo.highlight_min(
+            subset=pd.IndexSlice[factibles, columnas],
+            props="background-color: rgba(46, 160, 67, 0.45); font-weight: 600")
+    return estilo
 
 
 def mapa_y_hoja(G, plan, clave):
@@ -102,8 +174,7 @@ with st.sidebar.container(border=True):
     cruce = st.selectbox("Cruce", ["OX", "PMX"])
     mutacion = st.selectbox("Mutación", ["Intercambio", "Inversión"])
     semilla = st.number_input("Semilla del AG", 0, 99999, 0)
-    metodos = st.multiselect("Métodos a comparar", list(METODOS), default=list(METODOS),
-                             format_func=METODOS.get)
+    metodos = st.multiselect("Métodos a comparar", pl.METODOS, default=list(pl.METODOS))
     limite = st.slider("Tiempo máximo por método (s)", 1, 60, config.LIMITE_ORTOOLS_S,
                        help="Se aplica al AG híbrido y a OR-Tools.")
     with st.expander("Parámetros del AG híbrido"):
@@ -146,7 +217,8 @@ if ejecutar:
 
 # ---------------------------------------------------------------- Contenido
 st.subheader(f"{dia} · {len(seleccion)} sectores")
-st.caption(f"{flota} camiones disponibles · {capacidad:,} kg por camión · Semilla {semilla}")
+st.caption(f"{flota} camiones disponibles · {numero(capacidad)} kg por camión · "
+           f"Semilla {semilla}")
 plan = estado.planes.get(clave_dia)
 
 
@@ -165,7 +237,10 @@ def sin_resultados():
 
 with tab_mapa:
     if plan:
-        st.caption("Activa las capas por método. El mapa muestra las rutas factibles.")
+        tarjetas_resumen(plan["resultados"])
+        st.caption("Activa las capas por método: cada color es un método y el trazo (continuo, "
+                   "segmentado…) distingue a sus camiones, según el cuadro «Trazo por camión» "
+                   "del mapa. Solo se dibujan las rutas factibles.")
         st.iframe(plan["mapa"], height=560)
     else:
         sin_resultados()
@@ -173,7 +248,10 @@ with tab_mapa:
 with tab_resultados:
     if plan:
         resultados = plan["resultados"]
-        st.dataframe(pl.filas_comparacion(resultados, completo=True).round(2), hide_index=True)
+        graficos_comparacion(resultados)
+        st.dataframe(tabla_comparacion(resultados), hide_index=True)
+        st.caption("En verde, el mejor valor de cada columna entre los métodos factibles "
+                   "(menos es mejor).")
         for nombre, r in resultados.items():
             if r is None:
                 st.warning(f"{nombre} no devolvió una solución.")
@@ -202,7 +280,7 @@ with tab_curva:
                                   "Mejor fitness": log.select("min"),
                                   "Fitness medio": log.select("avg")}).set_index("Generación")
             st.line_chart(curva)
-        if METODOS[pl.HIBRIDO_D] in plan["resultados"]:
+        if pl.HIBRIDO_D in plan["resultados"]:
             st.caption("En la variante de solo distancia, el fitness de la curva son kilómetros.")
     else:
         sin_resultados()
@@ -216,6 +294,10 @@ with tab_hoja:
 with tab_semana:
     resumen = pd.DataFrame(calendario.resumen_semanal(tabla_sectores))
     st.caption("Carga programada por día")
+    if tipo == calendario.AVANCE:
+        st.info("Con el calendario «Avance 2 (lunes pico)» todos los sectores se visitan el "
+                "lunes, por eso la carga se concentra ahí. Elige un calendario balanceado en el "
+                "panel lateral para repartirla durante la semana.")
     st.bar_chart(resumen, x="Día", y="Demanda (kg)", sort=False)
     st.dataframe(resumen, hide_index=True)
     st.caption("Planifica los siete días con los mismos parámetros. Puede tardar varios minutos.")
@@ -226,7 +308,6 @@ with tab_semana:
                 G, estado.sectores, deposito, tipo, dias_laborales, tuple(metodos), semilla,
                 flota, capacidad, config_ag, limite,
                 progreso=lambda avance, d: barra.progress(avance, f"Calculando: {d}"))
-            tabla["Método"] = tabla["Método"].map(METODOS)
             estado.semanas[parametros] = tabla
             # Cada día queda disponible al cambiarlo en el panel, sin volver a calcular.
             for d, info in detalle.items():

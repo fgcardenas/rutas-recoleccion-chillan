@@ -7,8 +7,10 @@
    generación de columnas y luego programación entera sobre las rutas que, por su costo
    reducido, todavía podrían mejorar la solución conocida.
 
-El resultado es el óptimo demostrado. La memoria crece como 2^n: es práctico hasta unos
-26 sectores, suficiente para cualquier día de Chillán.
+El resultado es el óptimo demostrado. La memoria crece con la cantidad de grupos de sectores
+que caben en un camión (hasta 2^n si la capacidad es muy grande): es práctico hasta unos
+26 sectores, suficiente para cualquier día de Chillán. ``max_grupos`` corta antes de
+reservar memoria si esa cantidad es excesiva.
 """
 import time
 
@@ -21,6 +23,11 @@ from .problema import evaluar_rutas
 MAX_SECTORES = 26
 TOLERANCIA = 1e-3          # holgura numérica (el DP usa precisión simple)
 
+# Tope de grupos factibles. Medido en el lunes (25 sectores): 2,4 M grupos usan ~0,9 GB y
+# 11 M usan ~2,1 GB de RAM pico en ``_todas_las_rutas``; el crecimiento es lineal.
+MAX_GRUPOS = 12_000_000
+BYTES_POR_GRUPO = 140      # pendiente medida entre 2,4 M y 11 M de grupos (más ~170 MB fijos)
+
 
 def _costos(P, objetivo):
     """Costo fijo por arco, coeficiente por carga*km y costo fijo por sector."""
@@ -31,6 +38,24 @@ def _costos(P, objetivo):
     w0, w1, w2 = P.pesos
     A = (w0 + w1 * P.c0) * P.D + w2 * P.T
     return A, w1 * P.c0 * P.alpha / P.Q, w2 * P.t_serv
+
+
+def contar_grupos(P, tope):
+    """Cantidad de grupos de sectores que caben en un camión (sin contar el grupo vacío).
+
+    Se detiene en cuanto supera ``tope`` y entonces devuelve una cantidad mayor que ``tope``
+    (no el total exacto). Así la comprobación casi no usa memoria. Es una estimación para
+    decidir si conviene seguir: usa precisión simple y no reemplaza al DP.
+    """
+    sumas = np.zeros(1, dtype=np.float32)              # carga de cada grupo ya formado
+    for d in P.dem[1:]:
+        if d > P.Q:                                    # no cabe solo: ningún grupo lo incluye
+            continue
+        sumas = np.concatenate([sumas, sumas + np.float32(d)])   # grupos sin y con este sector
+        sumas = sumas[sumas <= P.Q]                    # una carga excedida no vuelve a caber
+        if len(sumas) - 1 > tope:
+            break
+    return len(sumas) - 1
 
 
 def _todas_las_rutas(P, A, k, servicio, bloque=200_000):
@@ -112,15 +137,22 @@ def _matriz(masks, n):
     return csc_matrix(bits.T)
 
 
-def resolver_exacto(P, objetivo="ponderado", inicial=None, limite_s=600):
+def resolver_exacto(P, objetivo="ponderado", inicial=None, limite_s=600, max_grupos=MAX_GRUPOS):
     """Óptimo de ``objetivo`` ("ponderado" o "distancia").
 
     ``inicial`` es una solución factible (listas de sectores) que sirve de cota superior y
-    acelera mucho la demostración. Devuelve rutas, valor, cota inferior y ``optimo``.
+    acelera mucho la demostración. ``max_grupos`` limita la cantidad de grupos de sectores
+    que caben en un camión (de ella depende la memoria); si se supera, lanza ValueError
+    antes de reservar memoria. Devuelve rutas, valor, cota inferior y ``optimo``.
     """
     n, K = P.n, P.K
     if n > MAX_SECTORES:
         raise ValueError(f"El método exacto admite hasta {MAX_SECTORES} sectores.")
+    if contar_grupos(P, max_grupos) > max_grupos:
+        raise ValueError(
+            f"Hay más de {max_grupos:,} grupos de sectores que caben en un camión; se "
+            f"necesitarían unos {max_grupos * BYTES_POR_GRUPO / 1e9:.1f} GB de RAM o más. "
+            "Reduce la capacidad o la cantidad de sectores, o sube max_grupos.")
     t0 = time.perf_counter()
     A, k, servicio = _costos(P, objetivo)
     masks, costos = _todas_las_rutas(P, A, k, servicio)
