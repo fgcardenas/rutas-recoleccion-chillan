@@ -1,2 +1,7 @@
 [browser]
 gatherUsageStats = false
+
+[server]
+# Tope de los archivos que se suben (en MB). Coincide con MAX_BYTES_CSV de rutas/datos.py: Streamlit
+# rechaza lo más grande antes de leerlo en memoria. Por defecto aceptaba hasta 200 MB.
+maxUploadSize = 1

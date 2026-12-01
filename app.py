@@ -10,6 +10,7 @@ from rutas import planificador as pl
 from rutas.interfaz import (
     corto,
     curvas_convergencia,
+    formato_chileno,
     graficos_comparacion,
     mapa_y_hoja,
     numero,
@@ -202,7 +203,7 @@ with tab_resultados:
         if not mejoras.empty:
             st.caption(f"Mejora de {referencia} frente a cada método factible. "
                        "Un porcentaje positivo indica una reducción.")
-            st.dataframe(mejoras.rename(columns={"Frente a": "Referencia"}).round(2),
+            st.dataframe(formato_chileno(mejoras.rename(columns={"Frente a": "Referencia"})),
                          hide_index=True)
         st.caption("OR-Tools minimiza distancia. Los algoritmos genéticos minimizan un fitness "
                    "ponderado, salvo la variante de solo distancia.")

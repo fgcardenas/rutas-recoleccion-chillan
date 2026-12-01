@@ -163,6 +163,22 @@ def test_app_limita_los_planes_guardados():
     assert claves[-1][0] == "Lunes"                           # el plan nuevo se conserva
 
 
+def test_app_barras_de_comparacion_van_ordenadas_con_el_mejor_arriba():
+    at = abrir()
+    selector(at, "Día").set_value("Lunes").run()
+    pulsar(at, "Generar rutas")
+    assert not at.exception and not at.error
+    barras = [s for s in (json.loads(g.proto.spec) for g in at.get("vega_lite_chart"))
+              if "layer" in s]
+    assert len(barras) == 3
+    tabla = comparacion(at)
+    for spec, columna in zip(barras, ("Distancia (km)", "Combustible estimado (L)", "Fitness")):
+        orden = spec["layer"][0]["encoding"]["y"]["sort"]
+        assert isinstance(orden, list) and len(orden) == len(tabla)   # orden explícito
+        mejores = set(tabla.loc[tabla[columna] == tabla[columna].min(), "Método"])
+        assert orden[0] in mejores
+
+
 def test_app_semana_explica_el_calendario_de_los_avances():
     at = abrir()
     assert not any("se concentra" in i.value for i in at.info)      # calendario balanceado

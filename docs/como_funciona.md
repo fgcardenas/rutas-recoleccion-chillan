@@ -14,6 +14,8 @@ horas   = tiempo de viaje + 8 minutos por sector
 
 Penalizaciones: 1.000 por unidad de sobrecarga relativa, por sector omitido, duplicado o inválido y por cada camión sobre la flota.
 
+Los pesos (1, 2 y 5), el consumo con el camión vacío (0,45 L/km) y el aumento a plena carga (0,30) son parámetros de `crear_problema`: en la interfaz se cambian en el panel *Avanzado*. Con otros valores, los resultados dejan de ser comparables con los publicados.
+
 Como el consumo depende de la carga que lleva el camión, **el sentido en que se recorre una ruta cambia el resultado**: conviene dejar los sectores pesados para el final. Un método que solo minimiza kilómetros no ve esa diferencia.
 
 ## 3. AG base (`rutas/ag.py`)
