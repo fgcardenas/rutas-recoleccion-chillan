@@ -1,7 +1,26 @@
-"""Formato de números de la interfaz (funciones puras de rutas/interfaz.py)."""
+"""Formato de números y tablas de la interfaz (funciones de rutas/interfaz.py sin Streamlit)."""
+import pandas as pd
 import pytest
 
-from rutas.interfaz import corto, numero
+from rutas.baselines import vecino_mas_cercano
+from rutas.interfaz import corto, formato_chileno, numero, tabla_comparacion
+from rutas.problema import evaluar_rutas
+
+
+def test_formato_chileno_usa_coma_decimal_y_dos_decimales():
+    tabla = pd.DataFrame({"Método": ["A"], "Distancia (km)": [44.78], "Grande": [1234.5]})
+    html = formato_chileno(tabla).to_html()
+    assert "44,78" in html and "1.234,50" in html
+    assert "44.78" not in html
+
+
+def test_tabla_comparacion_no_muestra_decimales_de_mas(pequeno):
+    rutas = vecino_mas_cercano(pequeno)
+    resultados = {"Vecino más cercano": {"rutas": rutas, "cpu_s": 0.5,
+                                         "metricas": evaluar_rutas(rutas, pequeno)}}
+    html = tabla_comparacion(resultados).to_html()
+    assert "000000" not in html          # sin formato, un Styler muestra 44.780000 (seis decimales)
+    assert "Factible" in html
 
 
 @pytest.mark.parametrize("valor, decimales, esperado", [

@@ -61,21 +61,38 @@ Para obtener exactamente las mismas versiones usadas en los resultados (Python 3
 streamlit run app.py
 ```
 
-Se abre en `http://localhost:8501`. Mantiene el diseño de la aplicación del Avance 2. En el panel **Planificación** se eligen día, calendario, flota, métodos y parámetros, y se pulsa **Generar rutas**. Cada día generado queda guardado: al cambiar de día se vuelve a mostrar sin calcular otra vez.
+Se abre en `http://localhost:8501`. En el panel **Planificación** se eligen día, calendario, flota, métodos y parámetros, y se pulsa **Generar rutas**. Mientras calcula, un indicador muestra qué método va y cuánto tardó cada uno. Cada día generado queda guardado (hasta 21 planes): al cambiar de día se vuelve a mostrar sin calcular otra vez.
 
 | Pestaña | Qué permite |
 | --- | --- |
-| Mapa | Comparar las rutas sobre las calles, con una capa por método |
-| Comparación | Ver métricas, restricciones incumplidas y la mejora de un método frente a los demás |
-| Convergencia | Seguir el mejor fitness y el fitness medio de los algoritmos genéticos |
-| Hoja de ruta | Ver el orden de visita por camión y descargar CSV y mapa |
+| Mapa | Ver cuatro tarjetas (distancia, combustible, camiones y fitness) del AG híbrido frente a la ruta base, el vecino más cercano, y comparar las rutas sobre las calles con una capa por método. Cada color es un método y el trazo distingue a sus camiones |
+| Comparación | Ver gráficos de barras por método (distancia, combustible y fitness), la tabla con el mejor valor resaltado, las restricciones incumplidas y la mejora de un método frente a los demás |
+| Convergencia | Seguir el mejor fitness de los algoritmos genéticos en el tiempo (o por generación), con el fitness medio opcional. La variante de solo distancia va en otro gráfico porque mide kilómetros |
+| Hoja de ruta | Ver el mapa con cada camión del color de su ruta, el resumen por camión (sectores, carga, ocupación, distancia, combustible y tiempo), el orden de visita y descargar CSV y mapa |
 | Semana | Planificar los siete días, ver totales y revisar el mapa de cada día |
-| Sectores | Cambiar demanda y frecuencia y ver el calendario resultante |
+| Sectores | Cambiar demanda y frecuencia, ver el calendario resultante y cargar sectores propios desde un CSV |
 | Experimentos | Revisar las tablas y gráficos guardados |
 
-Para reproducir el escenario de 25 sectores de los avances, elige el calendario **Avance 2 (lunes pico)**.
+Para reproducir el escenario de 25 sectores de los avances, elige el calendario **Avance 2 (lunes pico)**. Con ese calendario todos los sectores se visitan el lunes, por eso la pestaña Semana muestra la carga concentrada ahí; los calendarios balanceados la reparten entre los días.
+
+![Comparación de métodos en la interfaz](docs/img/interfaz_comparacion.png)
+
+![Convergencia de los algoritmos genéticos en la interfaz](docs/img/interfaz_convergencia.png)
 
 ![Hoja de ruta por camión en la interfaz](docs/img/interfaz_hoja.png)
+
+#### Pesos y consumo
+
+El panel **Avanzado: fitness y consumo** permite cambiar los pesos del fitness (por km, por litro y por hora), el consumo con el camión vacío y el aumento de consumo a plena carga. Muestra la fórmula resultante y avisa que, con valores distintos de los del proyecto (1, 2 y 5; 0,45 y 0,30), los resultados no son comparables con los de este README.
+
+#### Sectores propios desde un CSV
+
+En la pestaña **Sectores**, la sección *Cargar sectores desde un CSV* reemplaza los sectores sintéticos por los de un archivo:
+
+* Columnas: `sector` (opcional), `lat`, `lon`, `demanda_kg` y `frecuencia` (1 a 3). Sirve la coma o el punto y coma como separador, y la coma decimal.
+* Máximo 100 sectores y 1 MB. Cada punto se ubica en el nodo más cercano de la red vial y debe quedar a menos de 1.500 m de ella.
+* Los datos inválidos se rechazan indicando la fila y el motivo (por ejemplo, *«frecuencia» vale 4 y debe estar entre 1 y 3*). Los nombres solo admiten letras, números y puntuación simple, y no pueden empezar por `=`, `+`, `-` ni `@`.
+* La plantilla descargable contiene los sectores actuales.
 
 ### Línea de comandos
 
@@ -98,6 +115,7 @@ python scripts/experimentos.py             # regenera resultados/ (unos 25 minut
 python scripts/experimentos.py lunes semana
 
 python -m pip install -r requirements-dev.txt
+python -m ruff check .    # estilo y errores lógicos; la CI también lo ejecuta
 python -m pytest
 ```
 
@@ -120,6 +138,8 @@ Todos usan las mismas matrices y se evalúan con la misma función:
 fitness = 1 × km + 2 × litros + 5 × horas + penalizaciones
 litros  = km × 0,45 × (1 + 0,30 × carga / capacidad)
 ```
+
+Los pesos y el consumo se pueden cambiar en la interfaz (panel *Avanzado*); los resultados de este README usan los valores de arriba.
 
 El AG usa representación por permutación con decodificador Split, cruce **OX o PMX**, mutación por **intercambio o inversión**, selección por torneo y elitismo (DEAP). La explicación completa está en [docs/como_funciona.md](docs/como_funciona.md).
 
@@ -247,28 +267,32 @@ La población inicial heurística y el control de diversidad ayudan; la búsqued
 | Días planificables | Lunes, miércoles, jueves y viernes | Los siete, con jornadas configurables |
 | Referencia para el óptimo | Solo OR-Tools | Óptimo demostrado en los 10 escenarios diarios |
 | Instancias de prueba | A-n32-k5 (mejor 785) | Cuatro instancias (A-n32-k5: 784 en las 5 semillas) |
+| Interfaz | Mapa y tablas comparativas | Además: tarjetas frente a la ruta base, gráficos de comparación y de convergencia, resumen por camión, pesos y consumo editables, y carga de sectores desde CSV |
+| Calidad del código | Sin revisión automática | Pruebas automáticas y linter (ruff) en cada cambio, con integración continua |
 
 Las 20 corridas del AG base del Avance 2 se reproducen sin diferencias con este código.
 
 ## Limitaciones
 
 * **Datos simulados.** Sectores, demandas, frecuencias y depósito son sintéticos. Los resultados no son un plan operativo municipal.
-* **Supuestos sin calibrar.** El modelo de combustible y los pesos 1, 2 y 5 no están justificados con mediciones. Como el combustible depende de la distancia, esta pesa más de una vez.
+* **Supuestos sin calibrar.** El modelo de combustible y los pesos 1, 2 y 5 no están justificados con mediciones. Como el combustible depende de la distancia, esta pesa más de una vez. En la interfaz se pueden cambiar (panel *Avanzado*) para explorar su efecto.
 * **La ventaja depende del tamaño.** En los días pequeños OR-Tools empata o queda muy cerca. La mejora clara aparece con 100 sectores y en las instancias clásicas.
 * **OR-Tools con una sola configuración** (`PATH_CHEAPEST_ARC` y `GUIDED_LOCAL_SEARCH`). Otras estrategias podrían rendir mejor. Tampoco modela el consumo que depende de la carga.
 * **Presupuestos distintos para el AG base**, que se detiene a las 200 generaciones (unos 5 s en el lunes y 34 s con 100 sectores).
 * **Límite por tiempo.** El híbrido y OR-Tools pueden dar valores algo distintos en otro computador, sobre todo en problemas grandes. En el Avance 2, OR-Tools obtuvo 46,41 km en una ejecución y 44,71 km en otra.
+* **Reproducibilidad en la interfaz.** DEAP usa el generador aleatorio global de Python. En la línea de comandos y en las pruebas, la misma semilla da el mismo resultado del AG base (se comprobó con 5 corridas del lunes, todas idénticas). Dentro del servidor de Streamlit, otro hilo que use ese generador durante una corrida puede alterarla, y el AG base puede dar un resultado levemente distinto entre ejecuciones. Los números de este README salen de los experimentos, que se ejecutan en procesos de trabajo separados (`ProcessPoolExecutor`), no de la interfaz.
 * **Pocas semillas** en los barridos (5) y un solo conjunto de sectores sintéticos.
 * El modelo no controla la duración de la jornada ni equilibra la carga entre cuadrillas.
 
 ## Estructura del proyecto
 
 ```
-app.py                    Interfaz Streamlit
+app.py                    Interfaz Streamlit: panel lateral, pestañas y flujo de la planificación
+pyproject.toml            Configuración del linter (ruff)
 rutas/
   config.py               Parámetros y supuestos
   grafo.py                Red vial y matrices de distancia y tiempo
-  datos.py                Sectores sintéticos (semilla 42)
+  datos.py                Sectores sintéticos (semilla 42) y carga desde CSV
   calendario.py           Calendario semanal
   problema.py             Problema y función de evaluación común
   split.py                Decodificador Split
@@ -280,6 +304,7 @@ rutas/
   instancias.py           Instancias CVRPLIB
   planificador.py         Planificación diaria y semanal
   mapas.py                Mapas Folium
+  interfaz.py             Componentes de la interfaz: tarjetas, gráficos, tablas y hoja de ruta
   __main__.py             Línea de comandos
 scripts/experimentos.py   Batería de experimentos
 resultados/               Tablas, gráficos y detalle de cada corrida

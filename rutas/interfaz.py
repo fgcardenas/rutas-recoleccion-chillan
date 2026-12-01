@@ -68,8 +68,13 @@ def graficos_comparacion(resultados):
     cifras = (("distancia", "Distancia (km)"), ("combustible", "Combustible (L)"),
               ("fitness", "Fitness"))
     for columna, (clave, titulo) in zip(st.columns(3), cifras):
+        # Orden explícito (menor arriba): ``sort="x"`` no se respetaba en el gráfico por capas y
+        # las barras salían en orden alfabético. Con ``labelOverlap`` desactivado y barras más
+        # altas, se ven los nombres de todos los métodos (antes se ocultaba uno de cada dos).
+        orden = tabla.sort_values(clave)["Método"].tolist()
         base = alt.Chart(tabla).encode(
-            y=alt.Y("Método:N", sort="x", title=None, axis=alt.Axis(labelLimit=220)),
+            y=alt.Y("Método:N", sort=orden, title=None,
+                    axis=alt.Axis(labelLimit=220, labelOverlap=False)),
             x=alt.X(f"{clave}:Q", title=titulo))
         barras = base.mark_bar().encode(
             color=alt.Color("Método:N", legend=None,
@@ -77,14 +82,22 @@ def graficos_comparacion(resultados):
             tooltip=["Método:N", alt.Tooltip(f"{clave}:Q", title=titulo, format=".2f")])
         valores = base.mark_text(align="left", dx=3, color="#9a9a9a").encode(
             text=alt.Text(f"{clave}:Q", format=".1f"))
-        columna.altair_chart((barras + valores).properties(height=26 * len(tabla) + 30),
+        columna.altair_chart((barras + valores).properties(height=34 * len(tabla) + 40),
                              width="stretch")
+
+
+def formato_chileno(tabla):
+    """Estilo de tabla con coma decimal y punto de miles (44,78 · 1.234), como los textos.
+
+    Un ``Styler`` sin formato muestra seis decimales (44.780000), así que siempre hay que dárselo.
+    """
+    return tabla.style.format(precision=2, decimal=",", thousands=".", na_rep="")
 
 
 def tabla_comparacion(resultados):
     """Tabla comparativa con el mejor valor de cada columna resaltado (menos es mejor)."""
     tabla = pl.filas_comparacion(resultados, completo=True).round(2)
-    estilo = tabla.style
+    estilo = formato_chileno(tabla)
     factibles = tabla.index[tabla["Estado"] == "Factible"]
     columnas = [c for c in ("Distancia (km)", "Combustible estimado (L)",
                             "Tiempo acumulado (h)", "Fitness") if c in tabla]
