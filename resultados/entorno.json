@@ -1,0 +1,22 @@
+{
+  "fecha": "2026-12-01",
+  "python": "3.13.18",
+  "sistema": "Linux x86_64",
+  "nucleos": 8,
+  "procesos_en_paralelo": 4,
+  "ortools_soluciones": 300,
+  "semillas": 5,
+  "semillas_barridos": 3,
+  "semillas_operadores_y_parametros": 5,
+  "precio_litro_clp": 1000,
+  "paquetes": {
+    "osmnx": "2.2.0",
+    "deap": "1.4.4",
+    "ortools": "9.15.6755",
+    "numpy": "2.5.5",
+    "pandas": "3.1.1",
+    "networkx": "3.7",
+    "scipy": "1.18.1",
+    "streamlit": "1.67.0"
+  }
+}
