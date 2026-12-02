@@ -1,4 +1,4 @@
-"""Búsqueda local sobre las rutas: la fase de "educación" del AG híbrido.
+"""Búsqueda local sobre las rutas: la fase de "educación" del algoritmo genético.
 
 Movimientos evaluados entre un sector u y sus vecinos más cercanos v:
 

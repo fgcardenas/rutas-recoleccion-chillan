@@ -4,9 +4,9 @@ import time
 import pandas as pd
 
 from . import calendario, config
+from .algoritmo_genetico import ejecutar_algoritmo_genetico
 from .baselines import ortools_cvrp, vecino_mas_cercano
 from .grafo import matrices
-from .hibrido import ejecutar_hibrido
 from .problema import Problema, evaluar_rutas
 
 AG = "Algoritmo genético"          # nuestro algoritmo (con búsqueda local)
@@ -65,7 +65,7 @@ def resolver(P, metodo, semilla=0, config_ag=None, limite_ortools=config.LIMITE_
     if P.n == 1:                                   # un solo sector: no hay nada que ordenar
         rutas = [[1]]
     elif metodo == AG:
-        extra = ejecutar_hibrido(P, semilla=semilla, **{**config.HP_GENETICO, **(config_ag or {})})
+        extra = ejecutar_algoritmo_genetico(P, semilla=semilla, **{**config.HP_GENETICO, **(config_ag or {})})
         rutas = extra["rutas"]
     elif metodo == VECINO:
         rutas = vecino_mas_cercano(P)

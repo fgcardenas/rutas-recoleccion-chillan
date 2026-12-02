@@ -15,4 +15,4 @@ select = ["E", "F", "W", "I"]
 
 [tool.ruff.lint.per-file-ignores]
 # ``agotado = lambda: ...`` es un cierre corto y claro. No se toca el algoritmo por una regla de estilo.
-"rutas/hibrido.py" = ["E731"]
+"rutas/algoritmo_genetico.py" = ["E731"]

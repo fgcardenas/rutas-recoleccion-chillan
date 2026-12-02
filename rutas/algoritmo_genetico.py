@@ -17,8 +17,8 @@ from random import Random
 import numpy as np
 from deap import tools
 
-from .ag import BLOQUEO_AG, azar_propio, crear_toolbox
 from .busqueda_local import BusquedaLocal
+from .operadores_geneticos import BLOQUEO_AG, azar_propio, crear_toolbox
 from .problema import evaluar_rutas
 from .split import split
 
@@ -72,7 +72,7 @@ def _vecino_aleatorizado(P, rng, candidatos=3):
     return tour
 
 
-def ejecutar_hibrido(P, pop=20, gens=200, cxpb=0.9, mutpb=0.3, cruce="OX",
+def ejecutar_algoritmo_genetico(P, pop=20, gens=200, cxpb=0.9, mutpb=0.3, cruce="OX",
                      mutacion="inversion", torneo=3, paciencia=40, vecinos=12,
                      limite_s=None, semilla=0, usar_busqueda_local=True):
     """Ejecuta el algoritmo genético con búsqueda local.

@@ -5,6 +5,7 @@ import random
 import pytest
 from conftest import problema_aleatorio
 
+from rutas.algoritmo_genetico import ejecutar_algoritmo_genetico
 from rutas.baselines import ortools_cvrp, vecino_mas_cercano
 from rutas.busqueda_local import BusquedaLocal
 from rutas.exacto import (
@@ -14,7 +15,6 @@ from rutas.exacto import (
     grupos_maximos,
     resolver_exacto,
 )
-from rutas.hibrido import ejecutar_hibrido
 from rutas.instancias import cargar_instancia
 from rutas.planificador import resumen_camiones
 from rutas.problema import evaluar_rutas
@@ -87,7 +87,7 @@ def test_exacto_coincide_con_fuerza_bruta(semilla):
     for objetivo, columna in (("ponderado", "fitness"), ("distancia", "distancia")):
         inicial = vecino_mas_cercano(P)
         if len(inicial) > P.K:
-            inicial = ejecutar_hibrido(P, limite_s=None, gens=20)["rutas"]
+            inicial = ejecutar_algoritmo_genetico(P, limite_s=None, gens=20)["rutas"]
         e = resolver_exacto(P, objetivo, inicial=inicial)
         assert e["optimo"]
         assert e["valor"] == pytest.approx(fuerza_bruta(P, columna), abs=1e-4)
@@ -114,22 +114,22 @@ def test_exacto_rechaza_demasiados_grupos(pequeno):
 
 
 @pytest.mark.parametrize("semilla", range(4))
-def test_hibrido_alcanza_el_optimo_en_problemas_pequenos(semilla):
+def test_algoritmo_genetico_alcanza_el_optimo_en_problemas_pequenos(semilla):
     P = problema_aleatorio(n=7, semilla=semilla)
-    r = ejecutar_hibrido(P, limite_s=None, gens=20, semilla=semilla)
+    r = ejecutar_algoritmo_genetico(P, limite_s=None, gens=20, semilla=semilla)
     assert r["fitness"] == pytest.approx(fuerza_bruta(P))
 
 
 @pytest.mark.parametrize("cruce", ["OX", "PMX"])
 @pytest.mark.parametrize("mutacion", ["swap", "inversion"])
 def test_operadores_producen_soluciones_factibles(pequeno, cruce, mutacion):
-    r = ejecutar_hibrido(pequeno, cruce=cruce, mutacion=mutacion, pop=6, gens=3, limite_s=None)
+    r = ejecutar_algoritmo_genetico(pequeno, cruce=cruce, mutacion=mutacion, pop=6, gens=3, limite_s=None)
     assert visita_todo(r["rutas"], pequeno.n)
     assert evaluar_rutas(r["rutas"], pequeno)["factible"]
 
 
 def test_misma_semilla_mismo_resultado(pequeno):
-    a, b = (ejecutar_hibrido(pequeno, semilla=3, pop=6, gens=5, limite_s=None) for _ in range(2))
+    a, b = (ejecutar_algoritmo_genetico(pequeno, semilla=3, pop=6, gens=5, limite_s=None) for _ in range(2))
     assert a["rutas"] == b["rutas"] and a["logbook"].select("min") == b["logbook"].select("min")
 
 
@@ -141,7 +141,7 @@ def test_ortools_dos_objetivos(pequeno):
 
 def test_instancia_a32_llega_cerca_del_optimo():
     P = cargar_instancia("A-n32-k5")
-    r = ejecutar_hibrido(P, limite_s=None, gens=60)      # sin límite de tiempo: solo generaciones
+    r = ejecutar_algoritmo_genetico(P, limite_s=None, gens=60)      # sin límite de tiempo: solo generaciones
     m = evaluar_rutas(r["rutas"], P)
     assert m["factible"] and m["distancia"] <= 784 * 1.05
 
@@ -156,7 +156,7 @@ def test_otro_hilo_que_usa_random_no_altera_el_resultado(pequeno):
     """El servidor de la interfaz usa hilos que consumen ``random``: el AG no debe notarlo."""
     import threading
 
-    sin_ruido = ejecutar_hibrido(pequeno, semilla=5, pop=8, gens=8, limite_s=None)
+    sin_ruido = ejecutar_algoritmo_genetico(pequeno, semilla=5, pop=8, gens=8, limite_s=None)
     parar = threading.Event()
 
     def ruido():
@@ -166,7 +166,7 @@ def test_otro_hilo_que_usa_random_no_altera_el_resultado(pequeno):
     hilo = threading.Thread(target=ruido)
     hilo.start()
     try:
-        con_ruido = ejecutar_hibrido(pequeno, semilla=5, pop=8, gens=8, limite_s=None)
+        con_ruido = ejecutar_algoritmo_genetico(pequeno, semilla=5, pop=8, gens=8, limite_s=None)
     finally:
         parar.set()
         hilo.join()
@@ -177,7 +177,7 @@ def test_otro_hilo_que_usa_random_no_altera_el_resultado(pequeno):
 
 
 def test_el_ag_sin_limite_de_tiempo_depende_solo_de_la_semilla(pequeno):
-    r = [ejecutar_hibrido(pequeno, semilla=s, pop=8, gens=10, limite_s=None) for s in (1, 1, 2)]
+    r = [ejecutar_algoritmo_genetico(pequeno, semilla=s, pop=8, gens=10, limite_s=None) for s in (1, 1, 2)]
     assert r[0]["rutas"] == r[1]["rutas"] and r[0]["fitness"] == r[1]["fitness"]
 
 

@@ -313,8 +313,8 @@ rutas/
   calendario.py           Calendario semanal
   problema.py             Problema y función de evaluación común
   split.py                Decodificador Split
-  ag.py                   Operadores genéticos (DEAP) y generador aleatorio propio
-  hibrido.py              Algoritmo genético con búsqueda local
+  operadores_geneticos.py Operadores genéticos (DEAP) y generador aleatorio propio
+  algoritmo_genetico.py   Algoritmo genético con búsqueda local
   busqueda_local.py       Movimientos de mejora
   baselines.py            Vecino más cercano y OR-Tools
   exacto.py               Óptimo exacto de días pequeños

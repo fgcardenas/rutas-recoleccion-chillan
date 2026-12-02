@@ -24,7 +24,7 @@ Como el consumo depende de la carga que lleva el camión, **el sentido en que se
 
 ## 3. Los tres métodos
 
-### Algoritmo genético (`rutas/hibrido.py`, `rutas/ag.py`, `rutas/busqueda_local.py`)
+### Algoritmo genético (`rutas/algoritmo_genetico.py`, `rutas/operadores_geneticos.py`, `rutas/busqueda_local.py`)
 
 Es nuestro algoritmo. Cada solución es una **permutación** de los sectores (un recorrido gigante, sin separar camiones) y la evolución funciona así:
 
@@ -55,7 +55,7 @@ Los tres usan las mismas matrices de distancia y tiempo y se evalúan con la mis
 ## 4. Reproducibilidad
 
 * **Datos:** los 120 sectores están en `data/sectores.csv` y la red vial en `data/chillan_drive.graphml`. No se sortea nada al ejecutar.
-* **Algoritmo genético:** usa un generador aleatorio propio de la semilla (`azar_propio` en `rutas/ag.py`). DEAP usa el generador global de Python; sin este aislamiento, un hilo del servidor de la interfaz podía consumir números en medio de una corrida y cambiar el resultado. Una prueba automática lo comprueba.
+* **Algoritmo genético:** usa un generador aleatorio propio de la semilla (`azar_propio` en `rutas/operadores_geneticos.py`). DEAP usa el generador global de Python; sin este aislamiento, un hilo del servidor de la interfaz podía consumir números en medio de una corrida y cambiar el resultado. Una prueba automática lo comprueba.
 * **OR-Tools:** se detiene por cantidad de soluciones, no por segundos.
 * **Vecino más cercano:** no tiene azar.
 * Lo único que cambia de un computador a otro son los segundos de ejecución.
