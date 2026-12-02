@@ -88,7 +88,7 @@ Un día completo de los 120 sectores (39 sectores y camiones de 9.000 kg) tiene 
 
 ## 7. Mapa y colores
 
-Cada camión se dibuja de un color (10 colores). Si hay más camiones que colores, estos se repiten con otro tipo de línea (continua, segmentada, punteada, trazo y punto): 10 × 4 = 40 combinaciones, que es el máximo de camiones de la interfaz. Los sectores que ese día no se visitan quedan en gris, para ver los 200 puntos.
+Cada camión se dibuja de un color (10 colores). Si hay más camiones que colores, estos se repiten con otro tipo de línea (continua, segmentada, punteada, trazo y punto): 10 × 4 = 40 combinaciones, que es el máximo de camiones de la interfaz. Los sectores que ese día no se visitan quedan en gris, para ver los 120 puntos.
 
 ## 8. Preguntas frecuentes
 

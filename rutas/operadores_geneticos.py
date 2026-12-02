@@ -45,13 +45,25 @@ if not hasattr(creator, "Individuo"):
 
 def mut_inversion(ind):
     """Mutación por inversión: invierte un tramo aleatorio de la permutación."""
+    if len(ind) < 2:
+        return (ind,)
     i, j = sorted(random.sample(range(len(ind)), 2))
     ind[i : j + 1] = ind[i : j + 1][::-1]
     return (ind,)
 
 
+def mut_intercambio(ind):
+    """Mutación por intercambio (swap): intercambia dos posiciones distintas al azar."""
+    if len(ind) < 2:
+        return (ind,)
+    i, j = random.sample(range(len(ind)), 2)
+    ind[i], ind[j] = ind[j], ind[i]
+    return (ind,)
+
+
 def crear_toolbox(P, cruce="OX", mutacion="swap", torneo=3, indpb=0.05):
     """Herramientas de DEAP: población, evaluación, cruce, mutación y selección."""
+    del indpb  # conservado por compatibilidad de firma
     if cruce not in ("OX", "PMX"):
         raise ValueError(f"Cruce desconocido: {cruce}")
     if mutacion not in ("swap", "inversion"):
@@ -67,9 +79,6 @@ def crear_toolbox(P, cruce="OX", mutacion="swap", torneo=3, indpb=0.05):
 
     # Operadores genéticos.
     tb.register("mate", tools.cxOrdered if cruce == "OX" else tools.cxPartialyMatched)
-    if mutacion == "swap":
-        tb.register("mutate", tools.mutShuffleIndexes, indpb=indpb)
-    else:
-        tb.register("mutate", mut_inversion)
+    tb.register("mutate", mut_intercambio if mutacion == "swap" else mut_inversion)
     tb.register("select", tools.selTournament, tournsize=torneo)
     return tb

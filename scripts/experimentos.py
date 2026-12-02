@@ -195,25 +195,30 @@ def _wilcoxon_frente_a_ortools(aj, df, base):
     ).to_csv(aj.salida / "lunes_wilcoxon.csv", index=False)
 
 
+def _promediar_curvas(series):
+    """Promedia curvas de distinto largo extendiendo cada una con su último mejor valor."""
+    validas = [list(s) for s in series if s]
+    if not validas:
+        return np.array([np.nan]), np.array([np.nan])
+    largo = max(len(s) for s in validas)
+    matriz = np.array([s + [s[-1]] * (largo - len(s)) for s in validas], dtype=float)
+    return matriz.mean(axis=0), matriz.std(axis=0)
+
+
 def _grafico_lunes(aj, P, df, curvas, base):
     """Convergencia del algoritmo frente a los otros métodos, y gasto en combustible."""
     fig, (ax_curva, ax_gasto) = plt.subplots(1, 2, figsize=(13, 5.2))
 
-    # Convergencia: promedio de las semillas, que tienen el mismo largo.
-    largo = max(len(k) for k in curvas if k)
-    series = np.array(
-        [
-            [x[2] for x in c]
-            for (_, f), c in zip(df.iterrows(), curvas)
-            if f["metodo"] == pl.AG and c is not None and len(c) == largo
-        ]
-        or [[np.nan]]
-    )
-    media, desv = series.mean(0), series.std(0)
-    ax_curva.plot(media, color="#1f77b4", lw=2, label=pl.AG)
-    ax_curva.fill_between(
-        range(len(media)), media - desv, media + desv, alpha=0.15, color="#1f77b4"
-    )
+    # Convergencia: se promedian todas las semillas extendiendo las que terminaron antes.
+    series = [
+        [x[2] for x in c]
+        for (_, f), c in zip(df.iterrows(), curvas)
+        if f["metodo"] == pl.AG and c
+    ]
+    media, desv = _promediar_curvas(series)
+    generaciones = range(len(media))
+    ax_curva.plot(generaciones, media, color="#1f77b4", lw=2, label=pl.AG)
+    ax_curva.fill_between(generaciones, media - desv, media + desv, alpha=0.18, color="#1f77b4")
     for metodo, color, estilo in ((pl.ORTOOLS, "#d62728", "--"), (pl.VECINO, "#7f7f7f", ":")):
         ax_curva.axhline(base.at[metodo, "fitness_medio"], color=color, ls=estilo, label=metodo)
     ax_curva.set(
@@ -222,7 +227,22 @@ def _grafico_lunes(aj, P, df, curvas, base):
         title=f"Lunes, {P.n} sectores: convergencia del algoritmo genético",
     )
     ax_curva.grid(alpha=0.25)
-    ax_curva.legend()
+    ax_curva.legend(loc="center left", fontsize=8.5)
+
+    # Zoom sobre el tramo del AG y OR-Tools para que la bajada no quede aplastada por el vecino.
+    if np.isfinite(media).all():
+        zoom = ax_curva.inset_axes([0.44, 0.42, 0.53, 0.44])
+        zoom.plot(generaciones, media, color="#1f77b4", lw=1.8)
+        zoom.fill_between(generaciones, media - desv, media + desv, alpha=0.18, color="#1f77b4")
+        ortools_fit = base.at[pl.ORTOOLS, "fitness_medio"]
+        zoom.axhline(ortools_fit, color="#d62728", ls="--", lw=1.2)
+        piso = min(float((media - desv).min()), ortools_fit)
+        techo = max(float((media + desv).max()), ortools_fit)
+        margen = max(0.3, (techo - piso) * 0.15)
+        zoom.set_ylim(piso - margen, techo + margen)
+        zoom.set_title("Detalle: AG vs OR-Tools", fontsize=8.5)
+        zoom.tick_params(labelsize=8)
+        zoom.grid(alpha=0.25)
 
     # Gasto en combustible de cada método.
     orden = base.reindex(pl.METODOS)
@@ -379,10 +399,9 @@ def exp_operadores(aj, ctx):
             for (_, f), c in zip(df.iterrows(), curvas)
             if f["configuracion"] == nombre and c
         ]
-        largo = min(len(c) for c in cs)
-        m = np.array([c[:largo] for c in cs])
-        ax.plot(m.mean(0), label=nombre)
-        ax.fill_between(range(largo), m.mean(0) - m.std(0), m.mean(0) + m.std(0), alpha=0.12)
+        media, desv = _promediar_curvas(cs)
+        ax.plot(media, label=nombre)
+        ax.fill_between(range(len(media)), media - desv, media + desv, alpha=0.12)
     ax.set(
         xlabel="Generación",
         ylabel="Mejor fitness (menor es mejor)",

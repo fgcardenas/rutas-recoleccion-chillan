@@ -224,3 +224,40 @@ def test_la_memoria_del_exacto_se_estima_por_grupos_y_sectores():
     assert bytes_por_grupo(25) == 140 and bytes_por_grupo(60) == 280  # lo medido con 25
     assert grupos_maximos(60) < grupos_maximos(25)  # más sectores, menos grupos
     assert grupos_maximos(25) * bytes_por_grupo(25) <= 2.0e9 + bytes_por_grupo(25)
+
+
+def test_mut_intercambio_y_inversion_preservan_permutacion():
+    from rutas.operadores_geneticos import azar_propio, mut_intercambio, mut_inversion
+
+    with azar_propio(7):
+        base = list(range(12))
+        inter = base[:]
+        mut_intercambio(inter)
+        assert sorted(inter) == base
+        assert sum(a != b for a, b in zip(base, inter)) == 2
+
+        inv = base[:]
+        mut_inversion(inv)
+        assert sorted(inv) == base
+
+    # Casos borde de 0 o 1 elemento no deben fallar.
+    assert mut_intercambio([0]) == ([0],)
+    assert mut_inversion([0]) == ([0],)
+
+
+def test_resolver_acepta_objetivo_ortools_ponderado(pequeno):
+    from rutas import planificador as pl
+
+    r = pl.resolver(
+        pequeno, pl.ORTOOLS, limite_ortools=5, soluciones_ortools=50, objetivo_ortools="ponderado"
+    )
+    assert r is not None and r["metricas"]["factible"]
+
+
+def test_promediar_curvas_extiende_corridas_cortas():
+    from scripts.experimentos import _promediar_curvas
+
+    media, desv = _promediar_curvas([[10.0, 8.0], [12.0, 9.0, 7.0, 6.0]])
+    assert media.tolist() == pytest.approx([11.0, 8.5, 7.5, 7.0])
+    assert desv[0] == pytest.approx(1.0)
+    assert desv[-1] == pytest.approx(1.0)

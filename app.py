@@ -200,7 +200,7 @@ def panel_lateral(estado):
         )
 
         # Algoritmo genético
-        poblacion = st.slider("Población", 10, 80, config.HP_GENETICO["pop"], step=5)
+        poblacion = st.slider("Población", 5, 80, config.HP_GENETICO["pop"], step=5)
         generaciones = st.slider(
             "Generaciones",
             20,

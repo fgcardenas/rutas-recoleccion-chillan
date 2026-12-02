@@ -85,12 +85,13 @@ def resolver(
     config_ag=None,
     limite_ortools=config.LIMITE_ORTOOLS_S,
     soluciones_ortools=config.ORTOOLS_SOLUCIONES,
+    objetivo_ortools="distancia",
 ):
     """Resuelve con un método y devuelve rutas, métricas y tiempo (None si no hay solución).
 
     ``config_ag`` sobrescribe los hiperparámetros del algoritmo genético (``config.HP_GENETICO``);
     ``soluciones_ortools`` es el límite de soluciones de OR-Tools (``limite_ortools`` es solo un
-    tope de tiempo de seguridad).
+    tope de tiempo de seguridad) y ``objetivo_ortools`` puede ser ``"distancia"`` o ``"ponderado"``.
     """
     inicio = time.perf_counter()
     extra = {}
@@ -104,7 +105,12 @@ def resolver(
     elif metodo == VECINO:
         rutas = vecino_mas_cercano(P)
     elif metodo == ORTOOLS:
-        rutas = ortools_cvrp(P, limite_s=limite_ortools, soluciones=soluciones_ortools)
+        rutas = ortools_cvrp(
+            P,
+            limite_s=limite_ortools,
+            objetivo=objetivo_ortools,
+            soluciones=soluciones_ortools,
+        )
     else:
         raise ValueError(f"Método desconocido: {metodo}")
     segundos = time.perf_counter() - inicio
@@ -255,6 +261,7 @@ def planificar_semana(
     pesos=config.PESOS,
     c0=config.C0,
     alpha=config.ALPHA,
+    objetivo_ortools="distancia",
 ):
     """Resuelve cada día de la semana con cada método.
 
@@ -280,7 +287,15 @@ def planificar_semana(
         P, nodos = crear_problema(G, seleccion, deposito, flota, capacidad, pesos, c0, alpha)
 
         resultados = {
-            m: resolver(P, m, semilla, (config_ag or {}).get(m), limite_ortools) for m in metodos
+            m: resolver(
+                P,
+                m,
+                semilla,
+                (config_ag or {}).get(m),
+                limite_ortools,
+                objetivo_ortools=objetivo_ortools,
+            )
+            for m in metodos
         }
         for fila in filas_comparacion(resultados).to_dict("records"):
             filas.append({**base, **fila})

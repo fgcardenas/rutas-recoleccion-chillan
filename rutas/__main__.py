@@ -35,6 +35,7 @@ def _argumentos(argv=None):
     comun.add_argument(
         "--dias-laborales", nargs="+", type=_dia, default=list(config.DIAS_LABORALES)
     )
+    comun.add_argument("--sectores", type=int, default=config.N_SECTORES)
     comun.add_argument("--camiones", type=int, default=config.N_CAMIONES)
     comun.add_argument("--capacidad", type=int, default=config.CAPACIDAD_KG)
     comun.add_argument("--metodos", nargs="+", default=["todos"], choices=["todos", *ALIAS])
@@ -46,6 +47,17 @@ def _argumentos(argv=None):
         help="generaciones máximas del algoritmo genético",
     )
     comun.add_argument("--poblacion", type=int, default=config.HP_GENETICO["pop"])
+    comun.add_argument("--cruce", choices=("OX", "PMX"), default=config.HP_GENETICO["cruce"])
+    comun.add_argument(
+        "--mutacion", choices=("swap", "inversion"), default=config.HP_GENETICO["mutacion"]
+    )
+    comun.add_argument("--mutpb", type=float, default=config.HP_GENETICO["mutpb"])
+    comun.add_argument(
+        "--objetivo-ortools",
+        choices=("distancia", "ponderado"),
+        default="distancia",
+        help="objetivo de OR-Tools (distancia por defecto, o ponderado)",
+    )
     comun.add_argument("--salida", type=Path, default=Path("salidas"))
     d = sub.add_parser("dia", parents=[comun], help="planifica un día")
     d.add_argument("dia", type=_dia)
@@ -56,10 +68,18 @@ def _argumentos(argv=None):
 def main(argv=None):
     a = _argumentos(argv)
     metodos = pl.METODOS if "todos" in a.metodos else tuple(ALIAS[m] for m in a.metodos)
-    config_ag = {pl.AG: {"gens": a.generaciones, "pop": a.poblacion}}
+    config_ag = {
+        pl.AG: {
+            "gens": a.generaciones,
+            "pop": a.poblacion,
+            "cruce": a.cruce,
+            "mutacion": a.mutacion,
+            "mutpb": a.mutpb,
+        }
+    }
 
     G = grafo.cargar_grafo()
-    sectores, deposito = datos.cargar_sectores(G)
+    sectores, deposito = datos.cargar_sectores(G, cantidad=a.sectores)
     a.salida.mkdir(parents=True, exist_ok=True)
 
     if a.comando == "dia":
@@ -78,7 +98,12 @@ def _planificar_dia(a, G, sectores, deposito, metodos, config_ag):
     )
     print(f"{a.dia}: {P.n} sectores, {int(P.dem.sum()):,} kg, {P.K} camiones disponibles\n")
 
-    resultados = {m: pl.resolver(P, m, a.semilla, config_ag.get(m)) for m in metodos}
+    resultados = {
+        m: pl.resolver(
+            P, m, a.semilla, config_ag.get(m), objetivo_ortools=a.objetivo_ortools
+        )
+        for m in metodos
+    }
     tabla = pl.filas_comparacion(resultados)
     print(tabla.round(2).to_string(index=False))
 
@@ -116,6 +141,7 @@ def _planificar_semana(a, G, sectores, deposito, metodos, config_ag):
         a.capacidad,
         config_ag,
         progreso=lambda f, d: print(f"[{f:4.0%}] {d}", flush=True),
+        objetivo_ortools=a.objetivo_ortools,
     )
     total = pl.totales_semana(tabla)
     print("\n" + tabla.round(2).to_string(index=False))

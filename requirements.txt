@@ -5,9 +5,9 @@ deap>=1.4,<2
 ortools>=9.12,<10
 folium>=0.19,<1
 streamlit>=1.56,<2
-numpy
-pandas
-networkx
-scipy>=1.11
-scikit-learn>=1.5,<2
+numpy>=2.0,<3
+pandas>=2.2,<4
+networkx>=3.2,<4
+scipy>=1.11,<2
+scikit-learn>=1.5,<2  # requerido por osmnx.distance.nearest_nodes
 matplotlib>=3.8,<4

@@ -201,7 +201,7 @@ Medidos el 1 de diciembre de 2026 en un Intel Core i3-1125G4 (4 núcleos), Pytho
 | OR-Tools | 1.151,1 | 469,6 | 240,3 | 240.260 | 12.493.538 |
 | Vecino más cercano | 1.414,9 | 589,5 | 306,2 | 306.185 | 15.921.607 |
 
-El gasto anual supone 52 semanas iguales a esta y el litro a 1.000 pesos. El algoritmo genético es mejor o igual que OR-Tools en cada uno de los 6 días (empata el martes). Detalle por día en [resultados/semana_por_dia.csv](resultados/semana_por_dia.csv).
+El gasto anual supone 52 semanas iguales a esta y el litro a 1.000 pesos. El algoritmo genético obtiene mejor fitness que OR-Tools en los 6 días (el martes prácticamente empata: 180,77 frente a 180,82, con 0,06 km menos para OR-Tools). Detalle por día en [resultados/semana_por_dia.csv](resultados/semana_por_dia.csv).
 
 ![Semana](resultados/semana.png)
 
