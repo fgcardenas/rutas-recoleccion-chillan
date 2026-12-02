@@ -1,4 +1,5 @@
 """Métodos de referencia: vecino más cercano y OR-Tools."""
+
 from ortools.constraint_solver import pywrapcp, routing_enums_pb2
 
 from . import config
@@ -7,70 +8,107 @@ from .problema import evaluar_rutas
 
 def vecino_mas_cercano(P):
     """Cada camión va siempre al sector pendiente más cercano que todavía le quepa."""
-    pend, rutas = set(range(1, P.n + 1)), []
-    while pend:
-        ruta, carga, act = [], 0.0, 0
+    pendientes, rutas = set(range(1, P.n + 1)), []
+
+    while pendientes:
+        ruta, carga, actual = [], 0.0, 0
         while True:
-            cabe = [c for c in sorted(pend) if carga + P.deml[c] <= P.Q]
-            if not cabe:
+            caben = [c for c in sorted(pendientes) if carga + P.deml[c] <= P.Q]
+            if not caben:
                 break
-            sig = min(cabe, key=lambda c: P.Dl[act][c])
-            ruta.append(sig)
-            pend.discard(sig)
-            carga += P.deml[sig]
-            act = sig
+            siguiente = min(caben, key=lambda c: P.Dl[actual][c])
+            ruta.append(siguiente)
+            pendientes.discard(siguiente)
+            carga += P.deml[siguiente]
+            actual = siguiente
+
         if not ruta:
             raise ValueError("La demanda de un sector supera la capacidad del camión.")
         rutas.append(ruta)
     return rutas
 
 
-def ortools_cvrp(P, escala=1000, limite_s=config.LIMITE_ORTOOLS_S, objetivo="distancia",
-                 soluciones=config.ORTOOLS_SOLUCIONES):
-    """CVRP con OR-Tools (PATH_CHEAPEST_ARC + Guided Local Search).
+def ortools_cvrp(
+    P,
+    escala=1000,
+    limite_s=config.LIMITE_ORTOOLS_S,
+    objetivo="distancia",
+    soluciones=config.ORTOOLS_SOLUCIONES,
+):
+    """CVRP con OR-Tools (PATH_CHEAPEST_ARC y Guided Local Search).
 
-    La búsqueda se detiene a las ``soluciones`` soluciones encontradas, no por tiempo: así el
-    resultado es el mismo en cualquier computador. ``limite_s`` es solo un tope de seguridad.
+    Se detiene a las ``soluciones`` soluciones encontradas, no por tiempo, para dar el mismo
+    resultado en cualquier computador; ``limite_s`` es solo un tope de seguridad.
 
-    ``objetivo="distancia"`` es el baseline de referencia. ``objetivo="ponderado"`` usa como
-    costo de arco la parte de la función objetivo que no depende de la carga y al final elige
-    el sentido de recorrido de cada ruta: es una referencia más exigente para el fitness.
-    ``escala`` convierte los costos a enteros (1000: km a metros; 1 si ya son enteros).
+    ``objetivo="distancia"`` minimiza kilómetros. ``"ponderado"`` usa la parte del fitness que no
+    depende de la carga y al final elige el mejor sentido de cada ruta.
+    ``escala`` pasa los costos a enteros (1000 convierte km a metros).
     """
+    costos = _costos_enteros(P, objetivo, escala)
+    manager, modelo = _crear_modelo(P, costos)
+
+    solucion = modelo.SolveWithParameters(_parametros_de_busqueda(limite_s, soluciones))
+    if solucion is None:
+        return None
+
+    rutas = _leer_rutas(P, manager, modelo, solucion)
+    if objetivo == "ponderado":
+        rutas = [min((r, r[::-1]), key=lambda x: evaluar_rutas([x], P)["fitness"]) for r in rutas]
+    return rutas
+
+
+def _costos_enteros(P, objetivo, escala):
+    """Costo de cada arco como entero, que es lo que pide OR-Tools."""
     if objetivo == "distancia":
         costo = P.D
     elif objetivo == "ponderado":
-        w0, w1, w2 = P.pesos
-        costo = (w0 + w1 * P.c0) * P.D + w2 * P.T
+        w_km, w_litros, w_horas = P.pesos
+        costo = (w_km + w_litros * P.c0) * P.D + w_horas * P.T
     else:
         raise ValueError(f"Objetivo desconocido: {objetivo}")
-    C = [[int(round(x * escala)) for x in fila] for fila in costo.tolist()]
-    dem, Q = [int(round(x)) for x in P.dem], int(round(P.Q))
-    mgr = pywrapcp.RoutingIndexManager(P.n + 1, P.K, 0)
-    modelo = pywrapcp.RoutingModel(mgr)
-    cb = modelo.RegisterTransitCallback(lambda i, j: C[mgr.IndexToNode(i)][mgr.IndexToNode(j)])
-    modelo.SetArcCostEvaluatorOfAllVehicles(cb)
-    cd = modelo.RegisterUnaryTransitCallback(lambda i: dem[mgr.IndexToNode(i)])
-    modelo.AddDimensionWithVehicleCapacity(cd, 0, [Q] * P.K, True, "Capacidad")
-    prm = pywrapcp.DefaultRoutingSearchParameters()
-    prm.first_solution_strategy = routing_enums_pb2.FirstSolutionStrategy.PATH_CHEAPEST_ARC
-    prm.local_search_metaheuristic = routing_enums_pb2.LocalSearchMetaheuristic.GUIDED_LOCAL_SEARCH
-    prm.time_limit.FromMilliseconds(int(limite_s * 1000))
+    return [[int(round(x * escala)) for x in fila] for fila in costo.tolist()]
+
+
+def _crear_modelo(P, costos):
+    """Modelo con un depósito, K vehículos y la restricción de capacidad."""
+    demandas = [int(round(x)) for x in P.dem]
+    capacidad = int(round(P.Q))
+
+    manager = pywrapcp.RoutingIndexManager(P.n + 1, P.K, 0)
+    modelo = pywrapcp.RoutingModel(manager)
+
+    costo_arco = modelo.RegisterTransitCallback(
+        lambda i, j: costos[manager.IndexToNode(i)][manager.IndexToNode(j)]
+    )
+    modelo.SetArcCostEvaluatorOfAllVehicles(costo_arco)
+
+    carga = modelo.RegisterUnaryTransitCallback(lambda i: demandas[manager.IndexToNode(i)])
+    modelo.AddDimensionWithVehicleCapacity(carga, 0, [capacidad] * P.K, True, "Capacidad")
+    return manager, modelo
+
+
+def _parametros_de_busqueda(limite_s, soluciones):
+    parametros = pywrapcp.DefaultRoutingSearchParameters()
+    parametros.first_solution_strategy = routing_enums_pb2.FirstSolutionStrategy.PATH_CHEAPEST_ARC
+    parametros.local_search_metaheuristic = (
+        routing_enums_pb2.LocalSearchMetaheuristic.GUIDED_LOCAL_SEARCH
+    )
+    parametros.time_limit.FromMilliseconds(int(limite_s * 1000))
     if soluciones:
-        prm.solution_limit = int(soluciones)
-    sol = modelo.SolveWithParameters(prm)
-    if sol is None:
-        return None
+        parametros.solution_limit = int(soluciones)
+    return parametros
+
+
+def _leer_rutas(P, manager, modelo, solucion):
+    """Rutas de los vehículos que salieron del depósito, sin el depósito."""
     rutas = []
-    for v in range(P.K):
-        i, r = modelo.Start(v), []
-        while not modelo.IsEnd(i):
-            nodo = mgr.IndexToNode(i)
+    for vehiculo in range(P.K):
+        indice, ruta = modelo.Start(vehiculo), []
+        while not modelo.IsEnd(indice):
+            nodo = manager.IndexToNode(indice)
             if nodo != 0:
-                r.append(nodo)
-            i = sol.Value(modelo.NextVar(i))
-        if r:
-            rutas.append(r)
-    if objetivo == "ponderado":
-        rutas = [min((r, r[::-1]), key=lambda x: evaluar_rutas([x], P)["fitness"]) for r in rutas]
+                ruta.append(nodo)
+            indice = solucion.Value(modelo.NextVar(indice))
+        if ruta:
+            rutas.append(ruta)
     return rutas

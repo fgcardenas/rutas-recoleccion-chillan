@@ -17,8 +17,17 @@ def problema_aleatorio(n=7, K=3, Q=100, semilla=0):
     D = np.sqrt(((xy[:, None] - xy[None]) ** 2).sum(-1)) * rng.uniform(1.0, 1.3, (n + 1, n + 1))
     np.fill_diagonal(D, 0)
     dem = np.r_[0, rng.integers(10, 40, n)]
-    return Problema(D, D / 30, dem, Q, K, pesos=config.PESOS, c0=config.C0,
-                    alpha=config.ALPHA, t_serv=config.T_SERVICIO_H)
+    return Problema(
+        D,
+        D / 30,
+        dem,
+        Q,
+        K,
+        pesos=config.PESOS,
+        c0=config.C0,
+        alpha=config.ALPHA,
+        t_serv=config.T_SERVICIO_H,
+    )
 
 
 @pytest.fixture
@@ -29,6 +38,7 @@ def pequeno():
 @pytest.fixture(scope="session")
 def chillan():
     from rutas import datos, grafo
+
     G = grafo.cargar_grafo()
     sectores, deposito = datos.cargar_sectores(G)
     return G, sectores, deposito

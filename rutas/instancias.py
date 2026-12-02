@@ -1,4 +1,5 @@
 """Instancias clásicas de CVRP (set A de Augerat) en formato TSPLIB."""
+
 import numpy as np
 
 from . import config
@@ -31,6 +32,6 @@ def cargar_instancia(nombre):
     coords, dem, Q = leer_vrp(ruta.read_text())
     # Distancia euclidiana redondeada al entero más cercano (convención de CVRPLIB).
     dif = coords[:, None, :] - coords[None, :, :]
-    D = np.floor(np.sqrt((dif ** 2).sum(-1)) + 0.5)
+    D = np.floor(np.sqrt((dif**2).sum(-1)) + 0.5)
     K = int(nombre.rsplit("-k", 1)[1])
     return Problema(D, np.zeros_like(D), dem, Q, K, pesos=(1, 0, 0), nombre=nombre)

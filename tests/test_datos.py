@@ -1,4 +1,5 @@
 """Carga de sectores desde un CSV: lo que acepta y cada motivo por el que lo rechaza."""
+
 import pandas as pd
 import pytest
 
@@ -29,8 +30,10 @@ def test_ida_y_vuelta_con_los_sectores_sinteticos(chillan):
 
 def test_acepta_punto_y_coma_coma_decimal_bom_y_encabezados_con_espacios(chillan, punto):
     lat, lon = punto
-    texto = (f" Sector ; LAT ;Lon;Demanda_KG; frecuencia \nNorte;{str(lat).replace('.', ',')};"
-             f"{str(lon).replace('.', ',')};900;2\n")
+    texto = (
+        f" Sector ; LAT ;Lon;Demanda_KG; frecuencia \nNorte;{str(lat).replace('.', ',')};"
+        f"{str(lon).replace('.', ',')};900;2\n"
+    )
     tabla, _ = leer_sectores_csv(b"\xef\xbb\xbf" + texto.encode("utf-8"), chillan[0])
     assert tabla.loc[0, "sector"] == "Norte" and tabla.loc[0, "demanda_kg"] == 900
     assert tabla.loc[0, "frecuencia"] == 2 and tabla.loc[0, "nodo"] == chillan[1].loc[0, "nodo"]
@@ -41,25 +44,28 @@ def test_sin_columna_sector_los_nombra_por_orden(chillan, punto):
     contenido = f"lat,lon,demanda_kg,frecuencia\n{lat},{lon},500,1\n{lat},{lon},700,3\n".encode()
     tabla, avisos = leer_sectores_csv(contenido, chillan[0])
     assert list(tabla["sector"]) == ["Sector 001", "Sector 002"]
-    assert avisos and "comparten nodo" in avisos[0]      # dos puntos iguales caen en el mismo nodo
+    assert avisos and "comparten nodo" in avisos[0]  # dos puntos iguales caen en el mismo nodo
 
 
-@pytest.mark.parametrize("filas, mensaje", [
-    (["A,{lat},{lon},900,4"], "entre 1 y 3"),
-    (["A,{lat},{lon},900,0"], "entre 1 y 3"),
-    (["A,{lat},{lon},5,1"], "entre 10 y 30000"),
-    (["A,{lat},{lon},99999,1"], "entre 10 y 30000"),
-    (["A,{lat},{lon},1.500,1"], "número entero"),             # separador de miles mal puesto
-    (["A,{lat},{lon},abc,1"], "no es un número válido"),
-    (["A,{lat},{lon},,1"], "no es un número válido"),
-    (["A,95,{lon},900,1"], "entre -90 y 90"),
-    (["A,{lon},{lat},900,1"], "red vial"),                     # latitud y longitud invertidas
-    (["A,{lat},{lon},900,1", "A,{lat},{lon},800,1"], "repetido"),
-    (["<script>,{lat},{lon},900,1"], "no es válido"),
-    (["=SUMA(A1),{lat},{lon},900,1"], "no es válido"),
-    (["-cmd,{lat},{lon},900,1"], "no es válido"),
-    (["`${{x}}`,{lat},{lon},900,1"], "no es válido"),         # {{ }}: llaves literales en format
-])
+@pytest.mark.parametrize(
+    "filas, mensaje",
+    [
+        (["A,{lat},{lon},900,4"], "entre 1 y 3"),
+        (["A,{lat},{lon},900,0"], "entre 1 y 3"),
+        (["A,{lat},{lon},5,1"], "entre 10 y 30000"),
+        (["A,{lat},{lon},99999,1"], "entre 10 y 30000"),
+        (["A,{lat},{lon},1.500,1"], "número entero"),  # separador de miles mal puesto
+        (["A,{lat},{lon},abc,1"], "no es un número válido"),
+        (["A,{lat},{lon},,1"], "no es un número válido"),
+        (["A,95,{lon},900,1"], "entre -90 y 90"),
+        (["A,{lon},{lat},900,1"], "red vial"),  # latitud y longitud invertidas
+        (["A,{lat},{lon},900,1", "A,{lat},{lon},800,1"], "repetido"),
+        (["<script>,{lat},{lon},900,1"], "no es válido"),
+        (["=SUMA(A1),{lat},{lon},900,1"], "no es válido"),
+        (["-cmd,{lat},{lon},900,1"], "no es válido"),
+        (["`${{x}}`,{lat},{lon},900,1"], "no es válido"),  # {{ }}: llaves literales en format
+    ],
+)
 def test_rechaza_datos_invalidos_con_un_mensaje_claro(chillan, punto, filas, mensaje):
     lat, lon = punto
     contenido = csv(*(f.format(lat=lat, lon=lon) for f in filas))
@@ -69,7 +75,9 @@ def test_rechaza_datos_invalidos_con_un_mensaje_claro(chillan, punto, filas, men
 
 def test_nombres_con_acentos_y_puntuacion_simple_son_validos(chillan, punto):
     lat, lon = punto
-    contenido = csv(f"Villa Ñuble (norte) #2,{lat},{lon},900,1", f"Población Los Álamos,{lat},{lon},800,2")
+    contenido = csv(
+        f"Villa Ñuble (norte) #2,{lat},{lon},900,1", f"Población Los Álamos,{lat},{lon},800,2"
+    )
     tabla, _ = leer_sectores_csv(contenido, chillan[0])
     assert list(tabla["sector"]) == ["Villa Ñuble (norte) #2", "Población Los Álamos"]
 
@@ -83,7 +91,7 @@ def test_rechaza_un_nombre_con_salto_de_linea(chillan, punto):
 
 def test_el_mensaje_indica_la_fila_del_archivo(chillan, punto):
     lat, lon = punto
-    contenido = csv(f"A,{lat},{lon},900,1", f"B,{lat},{lon},900,7")     # el error es la 3.ª línea
+    contenido = csv(f"A,{lat},{lon},900,1", f"B,{lat},{lon},900,7")  # el error es la 3.ª línea
     with pytest.raises(ValueError, match="Fila 3"):
         leer_sectores_csv(contenido, chillan[0])
 
@@ -110,10 +118,15 @@ def test_los_sectores_del_proyecto_vienen_del_archivo_del_repositorio(chillan):
     assert list(sectores.columns) == COLUMNAS
     assert sectores["nodo"].is_unique and deposito not in set(sectores["nodo"])
     assert sectores["sector"].is_unique and sectores["sector"].iloc[-1] == "Sector 120"
-    assert sectores["demanda_kg"].between(300, 2500).all() and sectores["frecuencia"].between(1, 3).all()
+    assert (
+        sectores["demanda_kg"].between(300, 2500).all()
+        and sectores["frecuencia"].between(1, 3).all()
+    )
     # Las coordenadas son las del nodo de la red vial al que pertenece cada sector.
-    assert all(G.nodes[n]["y"] == lat and G.nodes[n]["x"] == lon
-               for n, lat, lon in zip(sectores["nodo"], sectores["lat"], sectores["lon"]))
+    assert all(
+        G.nodes[n]["y"] == lat and G.nodes[n]["x"] == lon
+        for n, lat, lon in zip(sectores["nodo"], sectores["lat"], sectores["lon"])
+    )
 
 
 def test_al_pedir_menos_sectores_se_usan_los_primeros(chillan):

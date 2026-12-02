@@ -1,4 +1,5 @@
 """Red vial de Chillán (OpenStreetMap) y matrices de distancia y tiempo."""
+
 from pathlib import Path
 from uuid import uuid4
 
@@ -27,15 +28,17 @@ def cargar_grafo(ruta=config.RUTA_GRAFO):
         for servidor in SERVIDORES:
             ox.settings.overpass_url = servidor
             try:
-                grafo = ox.graph_from_point(config.CENTRO, dist=config.RADIO_RED_M,
-                                            network_type="drive")
+                grafo = ox.graph_from_point(
+                    config.CENTRO, dist=config.RADIO_RED_M, network_type="drive"
+                )
                 break
             except Exception as error:  # si un servidor falla, se prueba el siguiente
                 errores.append(f"{servidor}: {type(error).__name__}: {error}")
         else:
             raise RuntimeError(
                 "No se pudo descargar la red de Chillán. Verifica la conexión y vuelve a "
-                "intentarlo cuando Overpass esté disponible.\n" + "\n".join(errores))
+                "intentarlo cuando Overpass esté disponible.\n" + "\n".join(errores)
+            )
     finally:
         ox.settings.overpass_url = url_original
 
@@ -65,6 +68,11 @@ def matrices(G, nodos):
                 continue
             D[i, j] = dist[v] / 1000
             p = caminos[v]
-            T[i, j] = sum(min(G[a][b].values(), key=lambda e: e["length"])["travel_time"]
-                          for a, b in zip(p[:-1], p[1:])) / 3600
+            T[i, j] = (
+                sum(
+                    min(G[a][b].values(), key=lambda e: e["length"])["travel_time"]
+                    for a, b in zip(p[:-1], p[1:])
+                )
+                / 3600
+            )
     return D, T

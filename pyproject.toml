@@ -2,9 +2,8 @@
 # el proyecto se ejecuta desde la carpeta raíz (python -m rutas ..., streamlit run app.py).
 
 [tool.ruff]
-# El código ya usa líneas de hasta ~107 columnas. Con 100 habría que reescribir 16 líneas,
-# varias de código original, sin ganar nada.
-line-length = 110
+# Líneas de hasta 100 columnas: el código se lee sin desplazarse hacia los lados.
+line-length = 100
 # El cuaderno de Colab no se revisa con el linter.
 extend-exclude = ["notebooks"]
 

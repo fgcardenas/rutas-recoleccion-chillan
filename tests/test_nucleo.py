@@ -1,4 +1,5 @@
 """Evaluación, Split, búsqueda local, algoritmo genético, referencias y método exacto."""
+
 import itertools
 import random
 
@@ -65,7 +66,7 @@ def test_resumen_camiones_suma_al_total_de_la_solucion(pequeno):
     assert resumen["Distancia (km)"].sum() == pytest.approx(total["distancia"])
     assert resumen["Combustible (L)"].sum() == pytest.approx(total["combustible"])
     assert resumen["Tiempo (h)"].sum() == pytest.approx(total["tiempo_h"])
-    assert (resumen["Ocupación (%)"] <= 100).all()        # el vecino más cercano respeta la capacidad
+    assert (resumen["Ocupación (%)"] <= 100).all()  # el vecino más cercano respeta la capacidad
 
 
 def test_busqueda_local_no_empeora_y_respeta_capacidad(pequeno):
@@ -97,11 +98,14 @@ def test_exacto_coincide_con_fuerza_bruta(semilla):
 def test_contar_grupos_coincide_con_la_enumeracion(semilla):
     """El conteo con poda debe igualar a enumerar todos los grupos que caben en un camión."""
     P = problema_aleatorio(n=7, semilla=semilla)
-    esperado = sum(1 for tam in range(1, P.n + 1)
-                   for grupo in itertools.combinations(range(1, P.n + 1), tam)
-                   if sum(P.deml[c] for c in grupo) <= P.Q)
-    assert esperado < 2 ** P.n - 1             # la capacidad sí descarta grupos: la prueba no es trivial
-    assert contar_grupos(P, tope=10 ** 9) == esperado
+    esperado = sum(
+        1
+        for tam in range(1, P.n + 1)
+        for grupo in itertools.combinations(range(1, P.n + 1), tam)
+        if sum(P.deml[c] for c in grupo) <= P.Q
+    )
+    assert esperado < 2**P.n - 1  # la capacidad sí descarta grupos: la prueba no es trivial
+    assert contar_grupos(P, tope=10**9) == esperado
 
 
 def test_contar_grupos_se_detiene_al_superar_el_tope(pequeno):
@@ -123,13 +127,18 @@ def test_algoritmo_genetico_alcanza_el_optimo_en_problemas_pequenos(semilla):
 @pytest.mark.parametrize("cruce", ["OX", "PMX"])
 @pytest.mark.parametrize("mutacion", ["swap", "inversion"])
 def test_operadores_producen_soluciones_factibles(pequeno, cruce, mutacion):
-    r = ejecutar_algoritmo_genetico(pequeno, cruce=cruce, mutacion=mutacion, pop=6, gens=3, limite_s=None)
+    r = ejecutar_algoritmo_genetico(
+        pequeno, cruce=cruce, mutacion=mutacion, pop=6, gens=3, limite_s=None
+    )
     assert visita_todo(r["rutas"], pequeno.n)
     assert evaluar_rutas(r["rutas"], pequeno)["factible"]
 
 
 def test_misma_semilla_mismo_resultado(pequeno):
-    a, b = (ejecutar_algoritmo_genetico(pequeno, semilla=3, pop=6, gens=5, limite_s=None) for _ in range(2))
+    a, b = (
+        ejecutar_algoritmo_genetico(pequeno, semilla=3, pop=6, gens=5, limite_s=None)
+        for _ in range(2)
+    )
     assert a["rutas"] == b["rutas"] and a["logbook"].select("min") == b["logbook"].select("min")
 
 
@@ -141,7 +150,9 @@ def test_ortools_dos_objetivos(pequeno):
 
 def test_instancia_a32_llega_cerca_del_optimo():
     P = cargar_instancia("A-n32-k5")
-    r = ejecutar_algoritmo_genetico(P, limite_s=None, gens=60)      # sin límite de tiempo: solo generaciones
+    r = ejecutar_algoritmo_genetico(
+        P, limite_s=None, gens=60
+    )  # sin límite de tiempo: solo generaciones
     m = evaluar_rutas(r["rutas"], P)
     assert m["factible"] and m["distancia"] <= 784 * 1.05
 
@@ -177,18 +188,22 @@ def test_otro_hilo_que_usa_random_no_altera_el_resultado(pequeno):
 
 
 def test_el_ag_sin_limite_de_tiempo_depende_solo_de_la_semilla(pequeno):
-    r = [ejecutar_algoritmo_genetico(pequeno, semilla=s, pop=8, gens=10, limite_s=None) for s in (1, 1, 2)]
+    r = [
+        ejecutar_algoritmo_genetico(pequeno, semilla=s, pop=8, gens=10, limite_s=None)
+        for s in (1, 1, 2)
+    ]
     assert r[0]["rutas"] == r[1]["rutas"] and r[0]["fitness"] == r[1]["fitness"]
 
 
 def test_exacto_admite_mas_de_26_sectores_si_los_grupos_son_pocos():
     """El tope de memoria depende de los grupos factibles, no de la cantidad de sectores."""
     from rutas.problema import Problema
+
     n = 40
     D = problema_aleatorio(n=n, K=40, semilla=3).D
     # Cada sector pesa 60 y el camión carga 100: dos no caben juntos, solo hay grupos de uno.
     P = Problema(D, D / 30, [0] + [60] * n, 100, n, pesos=(1, 0, 0))
-    assert n > 26 and contar_grupos(P, 10 ** 6) == n                     # solo grupos de un sector
+    assert n > 26 and contar_grupos(P, 10**6) == n  # solo grupos de un sector
     e = resolver_exacto(P, "distancia", inicial=vecino_mas_cercano(P))
     assert e["optimo"] and e["rutas_evaluadas"] == n
     assert sorted(c for r in e["rutas"] for c in r) == list(range(1, n + 1))
@@ -196,6 +211,7 @@ def test_exacto_admite_mas_de_26_sectores_si_los_grupos_son_pocos():
 
 def test_exacto_rechaza_mas_sectores_que_el_tope(pequeno):
     from rutas.problema import Problema
+
     n = MAX_SECTORES + 1
     D = problema_aleatorio(n=n, K=n, semilla=1).D
     P = Problema(D, D, [0] + [10] * n, 100, n)
@@ -205,6 +221,6 @@ def test_exacto_rechaza_mas_sectores_que_el_tope(pequeno):
 
 def test_la_memoria_del_exacto_se_estima_por_grupos_y_sectores():
     assert MAX_SECTORES == 60
-    assert bytes_por_grupo(25) == 140 and bytes_por_grupo(60) == 280        # lo medido con 25
-    assert grupos_maximos(60) < grupos_maximos(25)                           # más sectores, menos grupos
+    assert bytes_por_grupo(25) == 140 and bytes_por_grupo(60) == 280  # lo medido con 25
+    assert grupos_maximos(60) < grupos_maximos(25)  # más sectores, menos grupos
     assert grupos_maximos(25) * bytes_por_grupo(25) <= 2.0e9 + bytes_por_grupo(25)
