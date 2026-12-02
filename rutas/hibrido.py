@@ -1,4 +1,4 @@
-"""AG híbrido (memético): el AG de permutaciones más búsqueda local y control de diversidad.
+"""Algoritmo genético con búsqueda local (memético) y control de diversidad.
 
 Cada generación:
 1. selecciona padres por torneo y aplica cruce (OX o PMX) y mutación (inversión o swap);
@@ -12,11 +12,12 @@ aleatorizado, y la peor mitad se renueva cuando la búsqueda se estanca.
 """
 import random
 import time
+from random import Random
 
 import numpy as np
 from deap import tools
 
-from .ag import BLOQUEO_AG, crear_toolbox
+from .ag import BLOQUEO_AG, azar_propio, crear_toolbox
 from .busqueda_local import BusquedaLocal
 from .problema import evaluar_rutas
 from .split import split
@@ -73,16 +74,17 @@ def _vecino_aleatorizado(P, rng, candidatos=3):
 
 def ejecutar_hibrido(P, pop=20, gens=200, cxpb=0.9, mutpb=0.3, cruce="OX",
                      mutacion="inversion", torneo=3, paciencia=40, vecinos=12,
-                     limite_s=10.0, semilla=0, usar_busqueda_local=True):
-    """Ejecuta el AG híbrido.
+                     limite_s=None, semilla=0, usar_busqueda_local=True):
+    """Ejecuta el algoritmo genético con búsqueda local.
 
-    Se detiene al llegar a ``gens`` generaciones, tras ``paciencia`` generaciones sin mejora
-    o al agotar ``limite_s`` segundos (``None`` quita el límite de tiempo, y con ello el
-    resultado depende solo de la semilla).
+    Se detiene al llegar a ``gens`` generaciones o tras ``paciencia`` generaciones sin mejora.
+    Con ``limite_s=None`` (lo normal) no hay límite de tiempo y el resultado depende solo de
+    la semilla; un ``limite_s`` numérico lo hace depender también de la velocidad del equipo.
+    Los números aleatorios salen de un generador propio de la semilla, que ningún otro hilo
+    puede alterar.
     """
-    with BLOQUEO_AG:
-        random.seed(semilla)
-        rng = random.Random(semilla + 1_000_003)
+    with BLOQUEO_AG, azar_propio(semilla, __name__):
+        rng = Random(semilla + 1_000_003)
         tb = crear_toolbox(P, cruce, mutacion, torneo)
         bl = BusquedaLocal(P, vecinos)
         t0 = time.perf_counter()

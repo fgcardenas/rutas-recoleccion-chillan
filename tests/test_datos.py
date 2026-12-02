@@ -2,7 +2,7 @@
 import pandas as pd
 import pytest
 
-from rutas import datos
+from rutas import config, datos
 from rutas.datos import COLUMNAS, leer_sectores_csv
 
 CABECERA = "sector,lat,lon,demanda_kg,frecuencia"
@@ -40,7 +40,7 @@ def test_sin_columna_sector_los_nombra_por_orden(chillan, punto):
     lat, lon = punto
     contenido = f"lat,lon,demanda_kg,frecuencia\n{lat},{lon},500,1\n{lat},{lon},700,3\n".encode()
     tabla, avisos = leer_sectores_csv(contenido, chillan[0])
-    assert list(tabla["sector"]) == ["Sector 01", "Sector 02"]
+    assert list(tabla["sector"]) == ["Sector 001", "Sector 002"]
     assert avisos and "comparten nodo" in avisos[0]      # dos puntos iguales caen en el mismo nodo
 
 
@@ -102,3 +102,57 @@ def test_rechaza_columnas_faltantes_archivo_vacio_y_exceso_de_filas(chillan, pun
         leer_sectores_csv(csv(*muchas), G)
     with pytest.raises(ValueError, match="pesa más"):
         leer_sectores_csv(b"x" * (datos.MAX_BYTES_CSV + 1), G)
+
+
+def test_los_sectores_del_proyecto_vienen_del_archivo_del_repositorio(chillan):
+    G, sectores, deposito = chillan
+    assert len(sectores) == config.N_SECTORES == 120
+    assert list(sectores.columns) == COLUMNAS
+    assert sectores["nodo"].is_unique and deposito not in set(sectores["nodo"])
+    assert sectores["sector"].is_unique and sectores["sector"].iloc[-1] == "Sector 120"
+    assert sectores["demanda_kg"].between(300, 2500).all() and sectores["frecuencia"].between(1, 3).all()
+    # Las coordenadas son las del nodo de la red vial al que pertenece cada sector.
+    assert all(G.nodes[n]["y"] == lat and G.nodes[n]["x"] == lon
+               for n, lat, lon in zip(sectores["nodo"], sectores["lat"], sectores["lon"]))
+
+
+def test_al_pedir_menos_sectores_se_usan_los_primeros(chillan):
+    G = chillan[0]
+    todos, deposito = datos.cargar_sectores(G)
+    for cantidad in (config.MIN_SECTORES, 25, 60, 119):
+        tabla, dep = datos.cargar_sectores(G, cantidad)
+        pd.testing.assert_frame_equal(tabla, todos.head(cantidad))
+        assert dep == deposito
+
+
+def test_el_archivo_coincide_con_el_sorteo_con_semilla_fija(chillan):
+    """Si NumPy cambiara su generador, fallaría aquí y no en silencio: el archivo manda."""
+    G, sectores, deposito = chillan
+    sorteados, dep = datos.sectores_a_pedido(G, config.MAX_SECTORES)
+    pd.testing.assert_frame_equal(sorteados, sectores, check_dtype=False)
+    assert dep == deposito
+
+
+def test_a_pedido_los_primeros_25_vienen_de_generar_sectores(chillan):
+    G = chillan[0]
+    tabla, dep = datos.sectores_a_pedido(G, 25)
+    base, nodo = datos.generar_sectores(G)
+    pd.testing.assert_frame_equal(tabla, base)
+    assert dep == nodo
+
+
+def test_a_pedido_al_subir_la_cantidad_solo_agrega_sectores(chillan):
+    G = chillan[0]
+    todos, deposito = datos.sectores_a_pedido(G, config.MAX_SECTORES)
+    for cantidad in (config.MIN_SECTORES, 25, 26, 60):
+        tabla, _ = datos.sectores_a_pedido(G, cantidad)
+        pd.testing.assert_frame_equal(tabla, todos.head(cantidad), check_dtype=False)
+    assert len(todos) == config.MAX_SECTORES
+    assert todos["nodo"].is_unique and deposito not in set(todos["nodo"])
+
+
+@pytest.mark.parametrize("cantidad", [config.MIN_SECTORES - 1, config.MAX_SECTORES + 1])
+def test_rechaza_cantidades_fuera_de_rango(chillan, cantidad):
+    for funcion in (datos.sectores_a_pedido, datos.cargar_sectores):
+        with pytest.raises(ValueError, match="entre 20 y 120"):
+            funcion(chillan[0], cantidad)

@@ -1,6 +1,7 @@
 """Sectores de recolección: sintéticos (reproducibles con semilla fija) o cargados desde un CSV."""
 import io
 import re
+from pathlib import Path
 
 import numpy as np
 import osmnx as ox
@@ -11,8 +12,8 @@ from . import config
 COLUMNAS = ["sector", "nodo", "lat", "lon", "demanda_kg", "frecuencia"]
 
 # Límites del CSV de sectores. Son de seguridad y de sentido común: un archivo de sectores real
-# pesa pocos KB, y los experimentos del proyecto llegan hasta 100 sectores.
-MAX_SECTORES_CSV = 100
+# pesa pocos KB, y el proyecto trabaja con hasta 120 sectores.
+MAX_SECTORES_CSV = config.MAX_SECTORES
 MAX_BYTES_CSV = 1_000_000
 DISTANCIA_MAX_M = 1500                    # más lejos que esto de la red vial, el punto no sirve
 RANGO_DEMANDA_KG = (10, 30000)            # el mismo que acepta el editor de la interfaz
@@ -23,41 +24,100 @@ OBLIGATORIAS = ("lat", "lon", "demanda_kg", "frecuencia")
 NOMBRE_VALIDO = re.compile(r"^[\w(#][\w .,()#/+\-]{0,59}$")
 
 
-def generar_sectores(G, n_sectores=config.N_SECTORES, semilla=config.SEMILLA_DATOS):
+def generar_sectores(G, n_sectores=25, semilla=config.SEMILLA_DATOS):
     """Devuelve (tabla de sectores, nodo del depósito).
 
-    Con los valores por defecto genera exactamente los 25 sectores de los avances 1 y 2.
     Demanda por visita: lognormal de mediana 900 kg acotada a [300, 2500].
     Frecuencia semanal: 1, 2 o 3 visitas con probabilidades 0,3 / 0,4 / 0,3.
     """
     rng = np.random.default_rng(semilla)
 
     # Se sortean más candidatos que sectores para poder descartar nodos repetidos.
-    m = n_sectores * 3
-    ang = rng.uniform(0, 2 * np.pi, m)
-    rad = config.RADIO_M * np.sqrt(rng.uniform(0, 1, m))
-    lat_c = config.CENTRO[0] + rad * np.sin(ang) / 111320
-    lon_c = config.CENTRO[1] + rad * np.cos(ang) / (111320 * np.cos(np.radians(config.CENTRO[0])))
-    cand = ox.distance.nearest_nodes(G, X=lon_c, Y=lat_c)
-
+    cand = _nodos_al_azar(G, rng, n_sectores * 3)
     nodo_dep = ox.distance.nearest_nodes(G, X=config.DEPOSITO[1], Y=config.DEPOSITO[0])
     nodos = [n for n in pd.unique(cand) if n != nodo_dep][:n_sectores]
-
-    frec = rng.choice([1, 2, 3], size=n_sectores, p=[0.3, 0.4, 0.3])
-    dem = np.clip(np.round(rng.lognormal(np.log(900), 0.45, n_sectores), -1), 300, 2500)
+    frec, dem = _frecuencias_y_demandas(rng, n_sectores)
 
     if len(nodos) != n_sectores:
         raise ValueError("La red no contiene suficientes nodos distintos para generar los sectores.")
 
+    return _tabla_sectores(G, nodos, dem, frec), nodo_dep
+
+
+def sectores_a_pedido(G, cantidad, semilla=config.SEMILLA_DATOS):
+    """Devuelve (tabla con ``cantidad`` sectores, nodo del depósito) sorteados con semilla fija.
+
+    Los primeros 25 salen de ``generar_sectores``. Los demás se sortean en la misma zona, con
+    un flujo aleatorio propio y de tamaño fijo: así cada sector es el mismo cualquiera sea la
+    cantidad pedida, y al subirla solo se agregan sectores nuevos. Con ``cantidad`` igual a
+    ``MAX_SECTORES`` es el sorteo que se guardó en ``data/sectores.csv``.
+    """
+    if not config.MIN_SECTORES <= cantidad <= config.MAX_SECTORES:
+        raise ValueError(f"La cantidad de sectores debe estar entre {config.MIN_SECTORES} y "
+                         f"{config.MAX_SECTORES}.")
+    base, nodo_dep = generar_sectores(G, semilla=semilla)
+    if cantidad <= len(base):
+        return base.head(cantidad), nodo_dep
+
+    rng = np.random.default_rng([semilla, 1])
+    cand = _nodos_al_azar(G, rng, config.MAX_SECTORES * 3)
+    frec, dem = _frecuencias_y_demandas(rng, config.MAX_SECTORES)
+    usados = {nodo_dep, *base["nodo"]}
+    faltan = cantidad - len(base)
+    nodos = [n for n in pd.unique(cand) if n not in usados][:faltan]
+    if len(nodos) != faltan:
+        raise ValueError("La red no contiene suficientes nodos distintos para generar los sectores.")
+    nuevos = _tabla_sectores(G, nodos, dem[:faltan], frec[:faltan], primero=len(base) + 1)
+    return pd.concat([base, nuevos], ignore_index=True), nodo_dep
+
+
+def cargar_sectores(G, cantidad=config.N_SECTORES, ruta=config.ARCHIVO_SECTORES):
+    """Devuelve (tabla con los primeros ``cantidad`` sectores del proyecto, nodo del depósito).
+
+    Los sectores salen de ``data/sectores.csv``, que viene en el repositorio: así cualquier
+    computador trabaja con exactamente los mismos datos, aunque cambie la versión de NumPy.
+    Si el archivo no existe, se vuelven a sortear con la misma semilla.
+    """
+    if not config.MIN_SECTORES <= cantidad <= config.MAX_SECTORES:
+        raise ValueError(f"La cantidad de sectores debe estar entre {config.MIN_SECTORES} y "
+                         f"{config.MAX_SECTORES}.")
+    if not Path(ruta).is_file():
+        return sectores_a_pedido(G, cantidad)
+    tabla = pd.read_csv(ruta)
+    if list(tabla.columns) != COLUMNAS:
+        raise ValueError(f"{ruta} debe tener las columnas {', '.join(COLUMNAS)}.")
+    if not set(tabla["nodo"]) <= set(G.nodes):
+        raise ValueError(f"{ruta} usa nodos que no están en la red vial: el archivo y la red "
+                         "deben ser los del repositorio.")
+    nodo_dep = ox.distance.nearest_nodes(G, X=config.DEPOSITO[1], Y=config.DEPOSITO[0])
+    return tabla.head(cantidad).reset_index(drop=True), nodo_dep
+
+
+def _nodos_al_azar(G, rng, cuantos):
+    """Nodos de la red más cercanos a puntos sorteados de forma uniforme alrededor del centro."""
+    ang = rng.uniform(0, 2 * np.pi, cuantos)
+    rad = config.RADIO_M * np.sqrt(rng.uniform(0, 1, cuantos))
+    lat = config.CENTRO[0] + rad * np.sin(ang) / 111320
+    lon = config.CENTRO[1] + rad * np.cos(ang) / (111320 * np.cos(np.radians(config.CENTRO[0])))
+    return ox.distance.nearest_nodes(G, X=lon, Y=lat)
+
+
+def _frecuencias_y_demandas(rng, cuantos):
+    frec = rng.choice([1, 2, 3], size=cuantos, p=[0.3, 0.4, 0.3])
+    dem = np.clip(np.round(rng.lognormal(np.log(900), 0.45, cuantos), -1), 300, 2500)
+    return frec, dem
+
+
+def _tabla_sectores(G, nodos, dem, frec, primero=1):
     tabla = pd.DataFrame({
-        "sector": [f"Sector {i + 1:02d}" for i in range(n_sectores)],
+        "sector": [f"Sector {primero + i:03d}" for i in range(len(nodos))],
         "nodo": nodos,
         "lat": [G.nodes[n]["y"] for n in nodos],
         "lon": [G.nodes[n]["x"] for n in nodos],
         "demanda_kg": dem.astype(int),
         "frecuencia": frec,
     })
-    return tabla[COLUMNAS], nodo_dep
+    return tabla[COLUMNAS]
 
 
 def _numeros(crudo, columna, enteros=False):
@@ -130,9 +190,9 @@ def leer_sectores_csv(contenido, G):
 
     if "sector" in crudo.columns:
         nombres = crudo["sector"].str.strip()
-        nombres = nombres.where(nombres != "", [f"Sector {i + 1:02d}" for i in range(len(crudo))])
+        nombres = nombres.where(nombres != "", [f"Sector {i + 1:03d}" for i in range(len(crudo))])
     else:
-        nombres = pd.Series([f"Sector {i + 1:02d}" for i in range(len(crudo))])
+        nombres = pd.Series([f"Sector {i + 1:03d}" for i in range(len(crudo))])
     for fila, nombre in enumerate(nombres):
         if not NOMBRE_VALIDO.fullmatch(nombre):
             raise ValueError(f"Fila {fila + 2}: el nombre «{nombre}» no es válido. Usa hasta 60 "
@@ -162,3 +222,12 @@ def leer_sectores_csv(contenido, G):
         avisos.append(f"{int(repetidos.sum())} sectores comparten nodo de la red con otro "
                       "(quedan a distancia 0 entre sí).")
     return tabla, avisos
+
+
+if __name__ == "__main__":
+    # Regenera data/sectores.csv. Solo hace falta si cambian los parámetros de config.py:
+    # el archivo del repositorio ya es el que usa todo el proyecto.
+    from .grafo import cargar_grafo
+    tabla, _ = sectores_a_pedido(cargar_grafo(), config.MAX_SECTORES)
+    tabla.to_csv(config.ARCHIVO_SECTORES, index=False, lineterminator="\n")
+    print(f"{len(tabla)} sectores guardados en {config.ARCHIVO_SECTORES}")

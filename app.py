@@ -2,6 +2,8 @@
 
 Ejecutar con:  streamlit run app.py
 """
+import math
+
 import pandas as pd
 import streamlit as st
 
@@ -11,9 +13,11 @@ from rutas.interfaz import (
     corto,
     curvas_convergencia,
     formato_chileno,
+    grafico_gasto,
     graficos_comparacion,
     mapa_y_hoja,
     numero,
+    tabla_combustible,
     tabla_comparacion,
     tarjetas_resumen,
 )
@@ -21,11 +25,10 @@ from rutas.interfaz import (
 MAX_PLANES = 21        # tres semanas de siete días: cada plan guarda mapas HTML en memoria
 ELEGIR_DIAS = "Balanceado: elegir días"
 CALENDARIOS = {
-    "Balanceado: lunes a sábado": (calendario.BALANCEADO, config.DIAS_SEMANA[:6]),
-    "Balanceado: lunes a viernes": (calendario.BALANCEADO, config.DIAS_SEMANA[:5]),
-    "Balanceado: lunes a domingo": (calendario.BALANCEADO, config.DIAS_SEMANA),
-    ELEGIR_DIAS: (calendario.BALANCEADO, None),
-    "Avance 2 (lunes pico)": (calendario.AVANCE, config.DIAS_LABORALES),
+    "Balanceado: lunes a sábado": config.DIAS_SEMANA[:6],
+    "Balanceado: lunes a viernes": config.DIAS_SEMANA[:5],
+    "Balanceado: lunes a domingo": config.DIAS_SEMANA,
+    ELEGIR_DIAS: None,
 }
 
 st.set_page_config(page_title="Rutas de recolección | Chillán", layout="wide")
@@ -36,16 +39,35 @@ st.caption("Escenario sintético sobre la red vial de OpenStreetMap. Consumo est
 @st.cache_resource
 def cargar_datos():
     G = grafo.cargar_grafo()
-    sectores, deposito = datos.generar_sectores(G)
+    sectores, deposito = datos.cargar_sectores(G)
     return G, sectores, deposito
 
 
-def armar_plan(G, P, seleccion, nodos, resueltos):
-    """Guarda lo necesario para mostrar un día ya resuelto."""
+@st.cache_resource
+def sectores_generados(cantidad):
+    return datos.cargar_sectores(cargar_datos()[0], cantidad)[0]
+
+
+def reemplazar_sectores(tabla, del_csv=False):
+    """Cambia los sectores en uso y descarta lo calculado con los anteriores."""
+    st.session_state.sectores = tabla.copy()
+    st.session_state.sectores_del_csv = del_csv
+    st.session_state.version_sectores += 1
+    st.session_state.planes.clear()
+    st.session_state.semanas.clear()
+
+
+def al_cambiar_cantidad():
+    reemplazar_sectores(sectores_generados(st.session_state.cantidad_sectores))
+
+
+def armar_plan(G, P, seleccion, nodos, resueltos, todos):
+    """Guarda lo necesario para mostrar un día ya resuelto (``todos`` son los sectores en uso)."""
     factibles = {n: r["rutas"] for n, r in resueltos.items()
                  if r is not None and r["metricas"]["factible"]}
     seleccion = seleccion.assign(frecuencia=seleccion["frecuencia"].astype(int))
-    mapa = mapas.mapa_metodos(G, factibles, seleccion, nodos).get_root().render()
+    otros = todos[~todos["sector"].isin(seleccion["sector"])]
+    mapa = mapas.mapa_metodos(G, factibles, seleccion, nodos, otros).get_root().render()
     return dict(P=P, seleccion=seleccion, nodos=nodos, resultados=resueltos, mapa=mapa)
 
 
@@ -65,6 +87,7 @@ except (RuntimeError, OSError) as error:
 
 estado = st.session_state
 estado.setdefault("sectores", sectores_base.copy())
+estado.setdefault("sectores_del_csv", False)
 estado.setdefault("version_sectores", 0)
 estado.setdefault("planes", {})
 estado.setdefault("semanas", {})
@@ -72,29 +95,44 @@ estado.setdefault("semanas", {})
 # ---------------------------------------------------------------- Panel lateral
 with st.sidebar.container(border=True):
     st.header("Planificación")
+    st.number_input("Cantidad de sectores", config.MIN_SECTORES, config.MAX_SECTORES,
+                    config.N_SECTORES, step=5, key="cantidad_sectores",
+                    on_change=al_cambiar_cantidad,
+                    help="Son los puntos de recolección del proyecto, siempre los mismos: al "
+                         "bajar la cantidad se usan los primeros de data/sectores.csv.")
+    if estado.sectores_del_csv:
+        st.caption(f"En uso: {len(estado.sectores)} sectores del CSV. Cambia la cantidad para "
+                   "volver a los del proyecto.")
     dia = st.selectbox("Día", config.DIAS_SEMANA)
     nombre_calendario = st.selectbox("Calendario", list(CALENDARIOS))
-    tipo, dias_laborales = CALENDARIOS[nombre_calendario]
+    dias_laborales = CALENDARIOS[nombre_calendario]
     if nombre_calendario == ELEGIR_DIAS:
         dias_laborales = st.multiselect("Días laborales", config.DIAS_SEMANA,
                                         default=list(config.DIAS_LABORALES))
-    flota = st.number_input("Camiones disponibles", 3, 10, config.N_CAMIONES)
+    flota = st.number_input("Camiones disponibles", config.MIN_CAMIONES, config.MAX_CAMIONES,
+                            config.N_CAMIONES,
+                            help="Cada camión se dibuja de otro color; con más de 10 camiones "
+                                 "los colores se repiten con otro tipo de línea.")
     capacidad = st.number_input("Capacidad por camión (kg)", 500, 30000, config.CAPACIDAD_KG,
                                 step=500)
-    poblacion = st.slider("Población", 30, 300, config.HP_BASE["pop"], step=10,
-                          help="Se aplica al algoritmo genético, no al híbrido.")
-    generaciones = st.slider("Generaciones", 20, 400, config.HP_BASE["gens"], step=20,
-                             help="Se aplica al algoritmo genético, no al híbrido.")
+    precio_litro = st.number_input("Precio del combustible ($ por litro)", 0, 5000,
+                                   config.PRECIO_LITRO_CLP, step=10,
+                                   help="Supuesto editable: solo cambia el gasto en pesos de las "
+                                        "estadísticas, no las rutas.")
+    poblacion = st.slider("Población", 10, 80, config.HP_GENETICO["pop"], step=5,
+                          help="Individuos del algoritmo genético.")
+    generaciones = st.slider("Generaciones", 20, 400, config.HP_GENETICO["gens"], step=20,
+                             help="Máximo de generaciones. Se detiene antes si no mejora en "
+                                  f"{config.HP_GENETICO['paciencia']} seguidas. No hay límite de "
+                                  "tiempo: el resultado solo depende de la semilla.")
     cruce = st.selectbox("Cruce", ["OX", "PMX"])
-    mutacion = st.selectbox("Mutación", ["Intercambio", "Inversión"])
-    semilla = st.number_input("Semilla del AG", 0, 99999, 0)
+    mutacion = st.selectbox("Mutación", ["Intercambio", "Inversión"], index=1)
+    semilla = st.number_input("Semilla del AG", 0, 99999, 0,
+                              help="La misma semilla da siempre el mismo resultado.")
     metodos = st.multiselect("Métodos a comparar", pl.METODOS, default=list(pl.METODOS))
-    limite = st.slider("Tiempo máximo por método (s)", 1, 60, config.LIMITE_ORTOOLS_S,
-                       help="Se aplica al AG híbrido y a OR-Tools.")
-    with st.expander("Parámetros del AG híbrido"):
-        poblacion_h = st.slider("Población del híbrido", 10, 80, config.HP_HIBRIDO["pop"], step=5)
-        mutacion_h = st.slider("Probabilidad de mutación del híbrido", 0.0, 1.0,
-                               config.HP_HIBRIDO["mutpb"], step=0.05)
+    mutacion_prob = config.HP_GENETICO["mutpb"]
+    with st.expander("Parámetros del algoritmo genético"):
+        mutacion_prob = st.slider("Probabilidad de mutación", 0.0, 1.0, mutacion_prob, step=0.05)
     with st.expander("Avanzado: fitness y consumo"):
         peso_km = st.number_input("Peso de cada km", 0.0, 100.0, float(config.PESOS[0]), step=0.5)
         peso_litros = st.number_input("Peso de cada litro", 0.0, 100.0, float(config.PESOS[1]),
@@ -117,20 +155,17 @@ with st.sidebar.container(border=True):
     ejecutar = st.button("Generar rutas", type="primary")
 
 try:
-    tabla_sectores = calendario.asignar_dias(estado.sectores, tipo, dias_laborales)
+    tabla_sectores = calendario.asignar_dias(estado.sectores, dias_laborales)
 except ValueError as error:
     st.error(str(error))
     st.stop()
 
 operadores = {"cruce": cruce, "mutacion": "swap" if mutacion == "Intercambio" else "inversion"}
-config_ag = {
-    pl.AG_BASE: {**operadores, "pop": poblacion, "gens": generaciones},
-    **{m: {**operadores, "pop": poblacion_h, "mutpb": mutacion_h, "limite_s": float(limite)}
-       for m in (pl.HIBRIDO, pl.HIBRIDO_D)},
-}
+config_ag = {pl.AG: {**operadores, "pop": poblacion, "gens": generaciones,
+                     "mutpb": mutacion_prob}}
 # Identifica una combinación de parámetros: así nunca se muestran resultados de otra.
 parametros = (nombre_calendario, tuple(dias_laborales), flota, capacidad, poblacion, generaciones,
-              cruce, mutacion, semilla, tuple(metodos), limite, poblacion_h, mutacion_h,
+              cruce, mutacion, semilla, tuple(metodos), mutacion_prob,
               pesos, consumo_vacio, aumento_carga, estado.version_sectores)
 clave_dia = (dia, *parametros)
 seleccion = calendario.sectores_del_dia(tabla_sectores, dia)
@@ -146,11 +181,12 @@ if ejecutar:
                 resueltos = {}
                 for i, m in enumerate(metodos, 1):
                     avance.update(label=f"Calculando {i} de {len(metodos)}: {m}")
-                    resueltos[m] = pl.resolver(P, m, semilla, config_ag.get(m), limite)
+                    resueltos[m] = pl.resolver(P, m, semilla, config_ag.get(m))
                     segundos = resueltos[m]["cpu_s"] if resueltos[m] else 0.0
                     st.write(f"{m}: listo en {numero(segundos, 1)} s")
                 avance.update(label="Dibujando los mapas…")
-                guardar_plan(clave_dia, armar_plan(G, P, seleccion, nodos, resueltos))
+                guardar_plan(clave_dia, armar_plan(G, P, seleccion, nodos, resueltos,
+                                                   estado.sectores))
                 avance.update(label="Rutas generadas", state="complete", expanded=False)
             except ValueError as error:
                 avance.update(label="No se pudieron generar las rutas", state="error")
@@ -158,8 +194,13 @@ if ejecutar:
 
 # ---------------------------------------------------------------- Contenido
 st.subheader(f"{dia} · {len(seleccion)} sectores")
-st.caption(f"{flota} camiones disponibles · {numero(capacidad)} kg por camión · "
-           f"Semilla {semilla}")
+demanda_dia = int(seleccion["demanda_kg"].sum())
+st.caption(f"{len(estado.sectores)} sectores en total · {numero(demanda_dia)} kg este día · "
+           f"{flota} camiones disponibles · {numero(capacidad)} kg por camión · Semilla {semilla}")
+if demanda_dia > flota * capacidad:
+    st.warning(f"La flota no alcanza para este día: con {numero(capacidad)} kg por camión se "
+               f"necesitan al menos {math.ceil(demanda_dia / capacidad)} camiones. Sube la "
+               "cantidad de camiones o la capacidad.")
 plan = estado.planes.get(clave_dia)
 
 
@@ -170,65 +211,38 @@ def sin_resultados():
     else:
         st.info(f"Pulsa Generar rutas para planificar el {dia.lower()}.")
 
-
-(tab_mapa, tab_resultados, tab_curva, tab_hoja, tab_semana, tab_sectores,
- tab_experimentos) = st.tabs(
-    ["Mapa", "Comparación", "Convergencia", "Hoja de ruta", "Semana", "Sectores",
-     "Experimentos"], key="pestana", on_change="rerun")
+(tab_mapa, tab_hoja, tab_semana, tab_sectores, tab_estadisticas) = st.tabs(
+    ["Mapa", "Hoja de ruta", "Semana", "Sectores", "Estadísticas"], key="pestana",
+    on_change="rerun")
+with tab_estadisticas:
+    est_combustible, est_comparacion, est_convergencia, est_experimentos = st.tabs(
+        ["Combustible y gasto", "Comparación de métodos", "Convergencia", "Experimentos"])
 
 with tab_mapa:
     if plan:
-        tarjetas_resumen(plan["resultados"])
-        st.caption("Activa las capas por método: cada color es un método y el trazo (continuo, "
-                   "segmentado…) distingue a sus camiones, según el cuadro «Trazo por camión» "
-                   "del mapa. Solo se dibujan las rutas factibles.")
+        st.caption("Elige el método en el cuadro superior del mapa. Cada color es un camión, "
+                   "según el cuadro «Camiones»; solo si hay más camiones que colores cambia "
+                   "también el tipo de línea. Los puntos grises son sectores que ese día no "
+                   "se visitan. Solo se dibujan las rutas factibles. El gasto en combustible "
+                   "está en Estadísticas.")
         st.iframe(plan["mapa"], height=560)
     else:
         sin_resultados()
-
-with tab_resultados:
-    if plan:
-        resultados = plan["resultados"]
-        graficos_comparacion(resultados)
-        st.dataframe(tabla_comparacion(resultados), hide_index=True)
-        st.caption("En verde, el mejor valor de cada columna entre los métodos factibles "
-                   "(menos es mejor).")
-        for nombre, r in resultados.items():
-            if r is None:
-                st.warning(f"{nombre} no devolvió una solución.")
-            elif not r["metricas"]["factible"]:
-                st.warning(f"{nombre} no encontró una ruta factible con estos parámetros.")
-        referencia = st.selectbox("Calcular la mejora de", list(resultados))
-        mejoras = pl.mejoras(resultados, referencia)
-        if not mejoras.empty:
-            st.caption(f"Mejora de {referencia} frente a cada método factible. "
-                       "Un porcentaje positivo indica una reducción.")
-            st.dataframe(formato_chileno(mejoras.rename(columns={"Frente a": "Referencia"})),
-                         hide_index=True)
-        st.caption("OR-Tools minimiza distancia. Los algoritmos genéticos minimizan un fitness "
-                   "ponderado, salvo la variante de solo distancia.")
-    else:
-        sin_resultados()
-
-with tab_curva:
-    if plan:
-        curvas_convergencia(plan["resultados"])
-    else:
-        sin_resultados()
+        if not seleccion.empty:
+            st.caption("Sectores a visitar este día (en negro), el resto en gris, y el depósito.")
+            otros = estado.sectores[~estado.sectores["sector"].isin(seleccion["sector"])]
+            st.iframe(mapas.mapa_sectores(G, seleccion, deposito, otros).get_root().render(),
+                      height=560)
 
 with tab_hoja:
     if not plan:
         sin_resultados()
     elif tab_hoja.open:        # el mapa se dibuja solo con la pestaña visible
-        mapa_y_hoja(G, plan, "dia")
+        mapa_y_hoja(G, plan, "dia", precio_litro)
 
 with tab_semana:
     resumen = pd.DataFrame(calendario.resumen_semanal(tabla_sectores))
     st.caption("Carga programada por día")
-    if tipo == calendario.AVANCE:
-        st.info("Con el calendario «Avance 2 (lunes pico)» todos los sectores se visitan el "
-                "lunes, por eso la carga se concentra ahí. Elige un calendario balanceado en el "
-                "panel lateral para repartirla durante la semana.")
     st.bar_chart(resumen, x="Día", y="Demanda (kg)", sort=False)
     st.dataframe(resumen, hide_index=True)
     st.caption("Planifica los siete días con los mismos parámetros. Puede tardar varios minutos.")
@@ -236,15 +250,16 @@ with tab_semana:
         barra = st.progress(0.0, "Calculando…")
         try:
             tabla, detalle = pl.planificar_semana(
-                G, estado.sectores, deposito, tipo, dias_laborales, tuple(metodos), semilla,
-                flota, capacidad, config_ag, limite,
+                G, estado.sectores, deposito, dias_laborales, tuple(metodos), semilla,
+                flota, capacidad, config_ag,
                 progreso=lambda avance, d: barra.progress(avance, f"Calculando: {d}"),
                 pesos=pesos, c0=consumo_vacio, alpha=aumento_carga)
             estado.semanas[parametros] = tabla
             # Cada día queda disponible al cambiarlo en el panel, sin volver a calcular.
             for d, info in detalle.items():
                 guardar_plan((d, *parametros), armar_plan(
-                    G, info["problema"], info["seleccion"], info["nodos"], info["resultados"]))
+                    G, info["problema"], info["seleccion"], info["nodos"], info["resultados"],
+                    estado.sectores))
             st.rerun()
         except ValueError as error:
             st.error(str(error))
@@ -266,7 +281,7 @@ with tab_semana:
             st.subheader("Mapa y hoja de ruta por día")
             elegido = st.selectbox("Día de la semana", disponibles)
             if tab_semana.open:
-                mapa_y_hoja(G, estado.planes[(elegido, *parametros)], "semana")
+                mapa_y_hoja(G, estado.planes[(elegido, *parametros)], "semana", precio_litro)
 
 with tab_sectores:
     st.caption("Cambia la demanda por visita o la frecuencia semanal y pulsa Aplicar cambios.")
@@ -287,13 +302,12 @@ with tab_sectores:
         nuevos = estado.sectores.copy()
         nuevos[["demanda_kg", "frecuencia"]] = editada[["demanda_kg", "frecuencia"]].astype(
             int).values
+        del_csv = estado.sectores_del_csv
     if st.button("Restaurar datos originales"):
-        nuevos = sectores_base.copy()
+        nuevos = sectores_generados(estado.cantidad_sectores)
+        del_csv = False
     if nuevos is not None:
-        estado.sectores = nuevos
-        estado.version_sectores += 1
-        estado.planes.clear()
-        estado.semanas.clear()
+        reemplazar_sectores(nuevos, del_csv)
         st.rerun()
     with st.expander("Cargar sectores desde un CSV"):
         st.caption("Columnas: sector (opcional), lat, lon, demanda_kg y frecuencia (1 a 3). "
@@ -307,19 +321,16 @@ with tab_sectores:
                                    key=f"csv_sectores_{estado.version_sectores}")
         if archivo is not None:
             try:
-                del_csv, avisos = datos.leer_sectores_csv(archivo.getvalue(), G)
+                leidos, avisos = datos.leer_sectores_csv(archivo.getvalue(), G)
             except ValueError as error:
                 st.error(str(error))
             else:
                 for aviso in avisos:
                     st.warning(aviso)
-                st.caption(f"{len(del_csv)} sectores leídos.")
-                st.dataframe(del_csv.drop(columns="nodo"), hide_index=True)
+                st.caption(f"{len(leidos)} sectores leídos.")
+                st.dataframe(leidos.drop(columns="nodo"), hide_index=True)
                 if st.button("Usar estos sectores"):
-                    estado.sectores = del_csv
-                    estado.version_sectores += 1
-                    estado.planes.clear()
-                    estado.semanas.clear()
+                    reemplazar_sectores(leidos, del_csv=True)
                     st.rerun()
     st.caption("Calendario resultante")
     vista = pd.DataFrame({"Sector": tabla_sectores["sector"]})
@@ -327,7 +338,62 @@ with tab_sectores:
         vista[d] = ["Visita" if d in dias else "" for dias in tabla_sectores["dias"]]
     st.dataframe(vista, hide_index=True)
 
-with tab_experimentos:
+with est_combustible:
+    if plan:
+        st.caption(f"Gasto del {dia.lower()} con el combustible a ${numero(precio_litro)} por "
+                   "litro (se cambia en el panel lateral). El consumo es una estimación: "
+                   f"{corto(consumo_vacio)} L/km con el camión vacío y hasta "
+                   f"{corto(aumento_carga * 100)} % más a plena carga.")
+        tarjetas_resumen(plan["resultados"], precio_litro)
+        grafico_gasto(plan["resultados"], precio_litro)
+        st.dataframe(formato_chileno(tabla_combustible(plan["resultados"], precio_litro)),
+                     hide_index=True)
+    else:
+        sin_resultados()
+    st.subheader("Gasto semanal")
+    semana_calculada = estado.semanas.get(parametros)
+    if semana_calculada is None:
+        st.info("Pulsa Generar semana, en la pestaña Semana, para ver el gasto de los siete días.")
+    else:
+        semanal = pl.totales_semana(semana_calculada)[["Método", "Semana factible",
+                                                       "Distancia (km)", "Combustible (L)"]]
+        semanal["Gasto semanal ($)"] = pl.gasto_combustible(semanal["Combustible (L)"],
+                                                           precio_litro)
+        semanal["Gasto anual estimado ($)"] = semanal["Gasto semanal ($)"] * 52
+        st.dataframe(formato_chileno(semanal), hide_index=True)
+        st.caption("El gasto anual supone 52 semanas iguales a esta.")
+
+with est_comparacion:
+    if plan:
+        resultados = plan["resultados"]
+        graficos_comparacion(resultados)
+        st.dataframe(tabla_comparacion(resultados), hide_index=True)
+        st.caption("En verde, el mejor valor de cada columna entre los métodos factibles "
+                   "(menos es mejor).")
+        for nombre, r in resultados.items():
+            if r is None:
+                st.warning(f"{nombre} no devolvió una solución.")
+            elif not r["metricas"]["factible"]:
+                st.warning(f"{nombre} no encontró una ruta factible con estos parámetros.")
+        referencia = st.selectbox("Calcular la mejora de", list(resultados))
+        mejoras = pl.mejoras(resultados, referencia)
+        if not mejoras.empty:
+            st.caption(f"Mejora de {referencia} frente a cada método factible. "
+                       "Un porcentaje positivo indica una reducción.")
+            st.dataframe(formato_chileno(mejoras.rename(columns={"Frente a": "Referencia"})),
+                         hide_index=True)
+        st.caption("OR-Tools minimiza solo la distancia. El algoritmo genético minimiza el "
+                   "fitness ponderado (distancia, combustible y tiempo).")
+    else:
+        sin_resultados()
+
+with est_convergencia:
+    if plan:
+        curvas_convergencia(plan["resultados"])
+    else:
+        sin_resultados()
+
+with est_experimentos:
     st.caption("Resultados guardados en la carpeta resultados/. Se regeneran con "
                "python scripts/experimentos.py.")
     secciones = [
@@ -335,7 +401,7 @@ with tab_experimentos:
         ("Semana completa", "semana_totales.csv", "semana.png"),
         ("Cruce y mutación", "operadores_resumen.csv", "operadores.png"),
         ("Población y mutación", "parametros_resumen.csv", "parametros.png"),
-        ("Aporte de cada componente", "componentes_resumen.csv", None),
+        ("Aporte de la búsqueda local", "componentes_resumen.csv", None),
         ("Escalado con más sectores", "escalado_resumen.csv", "escalado.png"),
         ("Instancias con óptimo conocido", "cvrplib_resumen.csv", "cvrplib.png"),
         ("Óptimo exacto por día", "optimos.csv", None),

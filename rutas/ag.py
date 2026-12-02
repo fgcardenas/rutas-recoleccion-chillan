@@ -1,15 +1,37 @@
-"""AG base con DEAP: permutación + Split, cruce OX/PMX, mutación por intercambio o inversión."""
+"""Operadores del algoritmo genético con DEAP: permutación + Split, cruce OX/PMX, mutación por
+intercambio o inversión, y generador aleatorio propio de cada corrida."""
 import random
-import time
+from contextlib import contextmanager
+from importlib import import_module
 from threading import RLock
 
-import numpy as np
-from deap import algorithms, base, creator, tools
+from deap import base, creator, tools
 
 from .split import split
 
-# DEAP usa el generador global de ``random``: el candado evita mezclar semillas entre hilos.
+# DEAP usa el generador global de ``random``. Durante una corrida se reemplaza, solo en los
+# módulos de DEAP y en los que se indiquen, por un generador propio de la semilla: así ningún
+# otro hilo (por ejemplo, los del servidor de la interfaz) puede consumir sus números y alterar
+# el resultado. El candado evita que dos corridas simultáneas se pisen entre sí.
 BLOQUEO_AG = RLock()
+MODULOS_CON_AZAR = ("deap.algorithms", "deap.tools.crossover", "deap.tools.mutation",
+                    "deap.tools.selection", __name__)
+
+
+@contextmanager
+def azar_propio(semilla, *modulos_extra):
+    """Generador aleatorio exclusivo para DEAP y para los módulos indicados mientras dure el bloque."""
+    generador = random.Random(semilla)
+    modulos = [import_module(nombre) for nombre in (*MODULOS_CON_AZAR, *modulos_extra)]
+    originales = [m.random for m in modulos]
+    try:
+        for m in modulos:
+            m.random = generador
+        yield generador
+    finally:
+        for m, original in zip(modulos, originales):
+            m.random = original
+
 
 if not hasattr(creator, "FitnessMin"):
     creator.create("FitnessMin", base.Fitness, weights=(-1.0,))   # se minimiza el fitness
@@ -41,37 +63,3 @@ def crear_toolbox(P, cruce="OX", mutacion="swap", torneo=3, indpb=0.05):
         tb.register("mutate", mut_inversion)
     tb.register("select", tools.selTournament, tournsize=torneo)
     return tb
-
-
-def ejecutar_ag(P, pop=150, gens=200, cxpb=0.85, mutpb=0.2, cruce="OX", mutacion="swap",
-                torneo=3, semilla=0):
-    """Ejecuta el AG base y devuelve rutas, fitness, registro por generación y tiempo."""
-    with BLOQUEO_AG:
-        random.seed(semilla)
-        tb = crear_toolbox(P, cruce, mutacion, torneo)
-        t0 = time.perf_counter()
-        poblacion = tb.poblacion(n=pop)
-        hof = tools.HallOfFame(1)
-        stats = tools.Statistics(lambda ind: ind.fitness.values[0])
-        stats.register("min", np.min)
-        stats.register("avg", np.mean)
-        logbook = tools.Logbook()
-        logbook.header = ["gen", "nevals", "min", "avg", "t"]
-        for ind in poblacion:
-            ind.fitness.values = tb.evaluate(ind)
-        hof.update(poblacion)
-        logbook.record(gen=0, nevals=pop, t=time.perf_counter() - t0, **stats.compile(poblacion))
-        for g in range(1, gens + 1):
-            elite = tb.clone(hof[0])
-            hijos = list(map(tb.clone, tb.select(poblacion, len(poblacion))))
-            hijos = algorithms.varAnd(hijos, tb, cxpb, mutpb)          # cruce + mutación
-            nuevos = [i for i in hijos if not i.fitness.valid]
-            for i in nuevos:
-                i.fitness.values = tb.evaluate(i)
-            hijos[int(np.argmax([i.fitness.values[0] for i in hijos]))] = elite   # elitismo
-            poblacion = hijos
-            hof.update(poblacion)
-            logbook.record(gen=g, nevals=len(nuevos), t=time.perf_counter() - t0,
-                           **stats.compile(poblacion))
-        return dict(rutas=split(hof[0], P)[0], fitness=hof[0].fitness.values[0],
-                    logbook=logbook, cpu_s=time.perf_counter() - t0, semilla=semilla)

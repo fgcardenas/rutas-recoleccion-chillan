@@ -1,17 +1,9 @@
 """Calendario semanal: qué sectores se visitan cada día según su frecuencia.
 
-Dos calendarios:
-
-* ``avance``: el de los avances 1 y 2 (lunes con todos los sectores; martes, sábado y
-  domingo sin recolección).
-* ``balanceado``: reparte las visitas entre los días laborales elegidos para que la carga
-  diaria sea lo más pareja posible, manteniendo visitas espaciadas dentro de la semana.
+Reparte las visitas de cada sector (1, 2 o 3 por semana) entre los días laborales elegidos,
+de modo que la carga diaria sea lo más pareja posible y las visitas queden espaciadas.
 """
 from . import config
-
-AVANCE = "avance"
-BALANCEADO = "balanceado"
-NOMBRES = {AVANCE: "Original de los avances (lunes pico)", BALANCEADO: "Balanceado"}
 
 
 def _ordenar_dias(dias):
@@ -39,15 +31,9 @@ def patrones(frecuencia, dias_laborales):
     return resultado
 
 
-def asignar_dias(sectores, tipo=BALANCEADO, dias_laborales=config.DIAS_LABORALES):
+def asignar_dias(sectores, dias_laborales=config.DIAS_LABORALES):
     """Devuelve una copia de ``sectores`` con la columna ``dias`` (tupla de días de visita)."""
     tabla = sectores.copy()
-    if tipo == AVANCE:
-        tabla["dias"] = [config.CALENDARIO_AVANCE[int(f)] for f in tabla["frecuencia"]]
-        return tabla
-    if tipo != BALANCEADO:
-        raise ValueError(f"Calendario desconocido: {tipo}")
-
     dias = _ordenar_dias(dias_laborales)
     carga = {d: 0.0 for d in dias}
     asignacion = {}

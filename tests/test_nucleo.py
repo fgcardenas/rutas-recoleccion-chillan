@@ -1,14 +1,19 @@
-"""Evaluación, Split, búsqueda local, algoritmos y método exacto."""
+"""Evaluación, Split, búsqueda local, algoritmo genético, referencias y método exacto."""
 import itertools
 import random
 
 import pytest
 from conftest import problema_aleatorio
 
-from rutas.ag import ejecutar_ag
 from rutas.baselines import ortools_cvrp, vecino_mas_cercano
 from rutas.busqueda_local import BusquedaLocal
-from rutas.exacto import contar_grupos, resolver_exacto
+from rutas.exacto import (
+    MAX_SECTORES,
+    bytes_por_grupo,
+    contar_grupos,
+    grupos_maximos,
+    resolver_exacto,
+)
 from rutas.hibrido import ejecutar_hibrido
 from rutas.instancias import cargar_instancia
 from rutas.planificador import resumen_camiones
@@ -82,7 +87,7 @@ def test_exacto_coincide_con_fuerza_bruta(semilla):
     for objetivo, columna in (("ponderado", "fitness"), ("distancia", "distancia")):
         inicial = vecino_mas_cercano(P)
         if len(inicial) > P.K:
-            inicial = ejecutar_hibrido(P, limite_s=1)["rutas"]
+            inicial = ejecutar_hibrido(P, limite_s=None, gens=20)["rutas"]
         e = resolver_exacto(P, objetivo, inicial=inicial)
         assert e["optimo"]
         assert e["valor"] == pytest.approx(fuerza_bruta(P, columna), abs=1e-4)
@@ -118,28 +123,88 @@ def test_hibrido_alcanza_el_optimo_en_problemas_pequenos(semilla):
 @pytest.mark.parametrize("cruce", ["OX", "PMX"])
 @pytest.mark.parametrize("mutacion", ["swap", "inversion"])
 def test_operadores_producen_soluciones_factibles(pequeno, cruce, mutacion):
-    for funcion, extra in ((ejecutar_ag, dict(pop=20, gens=10)),
-                           (ejecutar_hibrido, dict(pop=6, gens=3, limite_s=None))):
-        r = funcion(pequeno, cruce=cruce, mutacion=mutacion, **extra)
-        assert visita_todo(r["rutas"], pequeno.n)
-        assert evaluar_rutas(r["rutas"], pequeno)["factible"]
+    r = ejecutar_hibrido(pequeno, cruce=cruce, mutacion=mutacion, pop=6, gens=3, limite_s=None)
+    assert visita_todo(r["rutas"], pequeno.n)
+    assert evaluar_rutas(r["rutas"], pequeno)["factible"]
 
 
 def test_misma_semilla_mismo_resultado(pequeno):
-    for funcion, extra in ((ejecutar_ag, dict(pop=20, gens=15)),
-                           (ejecutar_hibrido, dict(pop=6, gens=5, limite_s=None))):
-        a, b = (funcion(pequeno, semilla=3, **extra) for _ in range(2))
-        assert a["rutas"] == b["rutas"] and a["logbook"].select("min") == b["logbook"].select("min")
+    a, b = (ejecutar_hibrido(pequeno, semilla=3, pop=6, gens=5, limite_s=None) for _ in range(2))
+    assert a["rutas"] == b["rutas"] and a["logbook"].select("min") == b["logbook"].select("min")
 
 
 def test_ortools_dos_objetivos(pequeno):
     for objetivo in ("distancia", "ponderado"):
-        rutas = ortools_cvrp(pequeno, limite_s=1, objetivo=objetivo)
+        rutas = ortools_cvrp(pequeno, limite_s=5, objetivo=objetivo, soluciones=50)
         assert evaluar_rutas(rutas, pequeno)["factible"]
 
 
 def test_instancia_a32_llega_cerca_del_optimo():
     P = cargar_instancia("A-n32-k5")
-    r = ejecutar_hibrido(P, limite_s=5)
+    r = ejecutar_hibrido(P, limite_s=None, gens=60)      # sin límite de tiempo: solo generaciones
     m = evaluar_rutas(r["rutas"], P)
     assert m["factible"] and m["distancia"] <= 784 * 1.05
+
+
+def test_ortools_se_detiene_por_soluciones_y_repite_el_resultado(pequeno):
+    """Sin depender del tiempo: dos corridas con el mismo límite de soluciones son idénticas."""
+    a, b = (ortools_cvrp(pequeno, limite_s=30, soluciones=50) for _ in range(2))
+    assert a == b and evaluar_rutas(a, pequeno)["factible"]
+
+
+def test_otro_hilo_que_usa_random_no_altera_el_resultado(pequeno):
+    """El servidor de la interfaz usa hilos que consumen ``random``: el AG no debe notarlo."""
+    import threading
+
+    sin_ruido = ejecutar_hibrido(pequeno, semilla=5, pop=8, gens=8, limite_s=None)
+    parar = threading.Event()
+
+    def ruido():
+        while not parar.is_set():
+            random.random()
+
+    hilo = threading.Thread(target=ruido)
+    hilo.start()
+    try:
+        con_ruido = ejecutar_hibrido(pequeno, semilla=5, pop=8, gens=8, limite_s=None)
+    finally:
+        parar.set()
+        hilo.join()
+    assert con_ruido["rutas"] == sin_ruido["rutas"]
+    assert con_ruido["logbook"].select("min") == sin_ruido["logbook"].select("min")
+    # El generador global queda como estaba: el AG no le fija ninguna semilla.
+    assert random.getstate() != random.Random(5).getstate()
+
+
+def test_el_ag_sin_limite_de_tiempo_depende_solo_de_la_semilla(pequeno):
+    r = [ejecutar_hibrido(pequeno, semilla=s, pop=8, gens=10, limite_s=None) for s in (1, 1, 2)]
+    assert r[0]["rutas"] == r[1]["rutas"] and r[0]["fitness"] == r[1]["fitness"]
+
+
+def test_exacto_admite_mas_de_26_sectores_si_los_grupos_son_pocos():
+    """El tope de memoria depende de los grupos factibles, no de la cantidad de sectores."""
+    from rutas.problema import Problema
+    n = 40
+    D = problema_aleatorio(n=n, K=40, semilla=3).D
+    # Cada sector pesa 60 y el camión carga 100: dos no caben juntos, solo hay grupos de uno.
+    P = Problema(D, D / 30, [0] + [60] * n, 100, n, pesos=(1, 0, 0))
+    assert n > 26 and contar_grupos(P, 10 ** 6) == n                     # solo grupos de un sector
+    e = resolver_exacto(P, "distancia", inicial=vecino_mas_cercano(P))
+    assert e["optimo"] and e["rutas_evaluadas"] == n
+    assert sorted(c for r in e["rutas"] for c in r) == list(range(1, n + 1))
+
+
+def test_exacto_rechaza_mas_sectores_que_el_tope(pequeno):
+    from rutas.problema import Problema
+    n = MAX_SECTORES + 1
+    D = problema_aleatorio(n=n, K=n, semilla=1).D
+    P = Problema(D, D, [0] + [10] * n, 100, n)
+    with pytest.raises(ValueError, match=f"hasta {MAX_SECTORES} sectores"):
+        resolver_exacto(P, "distancia", inicial=[[c] for c in range(1, n + 1)])
+
+
+def test_la_memoria_del_exacto_se_estima_por_grupos_y_sectores():
+    assert MAX_SECTORES == 60
+    assert bytes_por_grupo(25) == 140 and bytes_por_grupo(60) == 280        # lo medido con 25
+    assert grupos_maximos(60) < grupos_maximos(25)                           # más sectores, menos grupos
+    assert grupos_maximos(25) * bytes_por_grupo(25) <= 2.0e9 + bytes_por_grupo(25)

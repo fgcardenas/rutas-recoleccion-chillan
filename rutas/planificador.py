@@ -1,23 +1,18 @@
 """Une datos, calendario y métodos: arma el problema de un día y lo resuelve."""
-import copy
 import time
 
 import pandas as pd
 
 from . import calendario, config
-from .ag import ejecutar_ag
 from .baselines import ortools_cvrp, vecino_mas_cercano
 from .grafo import matrices
 from .hibrido import ejecutar_hibrido
 from .problema import Problema, evaluar_rutas
 
-HIBRIDO = "AG híbrido"
-HIBRIDO_D = "AG híbrido (solo distancia)"
-AG_BASE = "AG base"
+AG = "Algoritmo genético"          # nuestro algoritmo (con búsqueda local)
 VECINO = "Vecino más cercano"
-ORTOOLS = "OR-Tools (distancia)"
-ORTOOLS_P = "OR-Tools (ponderado)"
-METODOS = (HIBRIDO, HIBRIDO_D, AG_BASE, VECINO, ORTOOLS, ORTOOLS_P)
+ORTOOLS = "OR-Tools"
+METODOS = (AG, VECINO, ORTOOLS)
 
 
 def crear_problema(G, seleccion, deposito, flota=config.N_CAMIONES,
@@ -49,39 +44,33 @@ def crear_problema(G, seleccion, deposito, flota=config.N_CAMIONES,
     return P, nodos
 
 
-def escenario(G, sectores, deposito, dia, tipo=calendario.BALANCEADO,
-              dias_laborales=config.DIAS_LABORALES, **kw):
+def escenario(G, sectores, deposito, dia, dias_laborales=config.DIAS_LABORALES, **kw):
     """Atajo: asigna el calendario, filtra el día y crea el problema."""
-    tabla = calendario.asignar_dias(sectores, tipo, dias_laborales)
+    tabla = calendario.asignar_dias(sectores, dias_laborales)
     seleccion = calendario.sectores_del_dia(tabla, dia)
     P, nodos = crear_problema(G, seleccion, deposito, **kw)
     return P, seleccion, nodos
 
 
-def resolver(P, metodo, semilla=0, config_ag=None, limite_ortools=config.LIMITE_ORTOOLS_S):
-    """Resuelve con un método y devuelve rutas, métricas y tiempo (None si no hay solución)."""
+def resolver(P, metodo, semilla=0, config_ag=None, limite_ortools=config.LIMITE_ORTOOLS_S,
+             soluciones_ortools=config.ORTOOLS_SOLUCIONES):
+    """Resuelve con un método y devuelve rutas, métricas y tiempo (None si no hay solución).
+
+    ``config_ag`` sobrescribe los hiperparámetros del algoritmo genético (``config.HP_GENETICO``);
+    ``soluciones_ortools`` es el límite de soluciones de OR-Tools (``limite_ortools`` es solo un
+    tope de tiempo de seguridad).
+    """
     inicio = time.perf_counter()
     extra = {}
     if P.n == 1:                                   # un solo sector: no hay nada que ordenar
         rutas = [[1]]
-    elif metodo == HIBRIDO:
-        extra = ejecutar_hibrido(P, semilla=semilla, **{**config.HP_HIBRIDO, **(config_ag or {})})
-        rutas = extra["rutas"]
-    elif metodo == HIBRIDO_D:
-        solo_km = copy.copy(P)
-        solo_km.pesos = (1.0, 0.0, 0.0)
-        extra = ejecutar_hibrido(solo_km, semilla=semilla,
-                                 **{**config.HP_HIBRIDO, **(config_ag or {})})
-        rutas = extra["rutas"]
-        extra.pop("fitness")                      # ese valor corresponde a otro objetivo
-    elif metodo == AG_BASE:
-        extra = ejecutar_ag(P, semilla=semilla, **{**config.HP_BASE, **(config_ag or {})})
+    elif metodo == AG:
+        extra = ejecutar_hibrido(P, semilla=semilla, **{**config.HP_GENETICO, **(config_ag or {})})
         rutas = extra["rutas"]
     elif metodo == VECINO:
         rutas = vecino_mas_cercano(P)
-    elif metodo in (ORTOOLS, ORTOOLS_P):
-        objetivo = "distancia" if metodo == ORTOOLS else "ponderado"
-        rutas = ortools_cvrp(P, limite_s=limite_ortools, objetivo=objetivo)
+    elif metodo == ORTOOLS:
+        rutas = ortools_cvrp(P, limite_s=limite_ortools, soluciones=soluciones_ortools)
     else:
         raise ValueError(f"Método desconocido: {metodo}")
     segundos = time.perf_counter() - inicio
@@ -113,6 +102,11 @@ def filas_comparacion(resultados, completo=False):
                       **{et: m[k] for k, et in columnas.items()},
                       "Ejecución (s)": res["cpu_s"]})
     return pd.DataFrame(filas)
+
+
+def gasto_combustible(litros, precio_litro=config.PRECIO_LITRO_CLP):
+    """Gasto en pesos chilenos de ``litros`` de combustible, a ``precio_litro`` pesos por litro."""
+    return litros * precio_litro
 
 
 def mejoras(resultados, referencia_de):
@@ -168,8 +162,8 @@ def resumen_camiones(P, rutas):
     return pd.DataFrame(filas)
 
 
-def planificar_semana(G, sectores, deposito, tipo=calendario.BALANCEADO,
-                      dias_laborales=config.DIAS_LABORALES, metodos=METODOS, semilla=0,
+def planificar_semana(G, sectores, deposito, dias_laborales=config.DIAS_LABORALES,
+                      metodos=METODOS, semilla=0,
                       flota=config.N_CAMIONES, capacidad=config.CAPACIDAD_KG, config_ag=None,
                       limite_ortools=config.LIMITE_ORTOOLS_S, progreso=None,
                       pesos=config.PESOS, c0=config.C0, alpha=config.ALPHA):
@@ -179,7 +173,7 @@ def planificar_semana(G, sectores, deposito, tipo=calendario.BALANCEADO,
     cero kilómetros para que la semana quede completa. ``pesos``, ``c0`` y ``alpha`` son los
     de ``crear_problema``.
     """
-    tabla = calendario.asignar_dias(sectores, tipo, dias_laborales)
+    tabla = calendario.asignar_dias(sectores, dias_laborales)
     filas, detalle = [], {}
     for i, dia in enumerate(config.DIAS_SEMANA):
         if progreso:

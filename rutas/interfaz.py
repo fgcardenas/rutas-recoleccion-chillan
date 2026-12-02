@@ -7,7 +7,7 @@ import altair as alt  # ya viene instalado con Streamlit
 import pandas as pd
 import streamlit as st
 
-from . import mapas
+from . import config, mapas
 from . import planificador as pl
 
 
@@ -22,23 +22,32 @@ def corto(valor):
     return numero(valor, 2).rstrip("0").rstrip(",") if valor % 1 else numero(valor)
 
 
-def tarjetas_resumen(resultados):
-    """Cifras del método propuesto y su diferencia con la ruta base (vecino más cercano).
+def _factibles(resultados):
+    """{método: métricas} de los métodos que encontraron una solución factible."""
+    return {n: r["metricas"] for n, r in resultados.items()
+            if r is not None and r["metricas"]["factible"]}
 
-    El método propuesto es el AG híbrido; si no se calculó o no es factible, se usa el
-    primer método factible. Un delta negativo (verde) es una reducción: menos es mejor.
+
+def tarjetas_resumen(resultados, precio_litro=config.PRECIO_LITRO_CLP):
+    """Cifras de nuestro algoritmo (distancia, combustible, gasto y camiones) y su diferencia
+    con la ruta base (vecino más cercano).
+
+    Si el algoritmo genético no se calculó o no es factible, se usa el primer método factible.
+    Un delta negativo (verde) es una reducción: menos es mejor.
     """
-    factibles = {n: r["metricas"] for n, r in resultados.items()
-                 if r is not None and r["metricas"]["factible"]}
+    factibles = _factibles(resultados)
     if not factibles:
         return
-    nombre = pl.HIBRIDO if pl.HIBRIDO in factibles else next(iter(factibles))
-    propio = factibles[nombre]
+    nombre = pl.AG if pl.AG in factibles else next(iter(factibles))
+    propio = {**factibles[nombre],
+              "gasto": pl.gasto_combustible(factibles[nombre]["combustible"], precio_litro)}
     base = factibles.get(pl.VECINO) if nombre != pl.VECINO else None
+    if base:
+        base = {**base, "gasto": pl.gasto_combustible(base["combustible"], precio_litro)}
     st.markdown(f"**{nombre}**" + (f" frente a la ruta base ({pl.VECINO})" if base else ""))
     columnas = st.columns(4)
     cifras = (("Distancia (km)", "distancia", 1), ("Combustible (L)", "combustible", 1),
-              ("Camiones", "camiones", 0), ("Fitness", "fitness", 1))
+              ("Gasto en combustible ($)", "gasto", 0), ("Camiones", "camiones", 0))
     for columna, (etiqueta, clave, decimales) in zip(columnas, cifras):
         delta, color = None, "inverse"             # "inverse": bajar es bueno (verde)
         if base and base[clave]:
@@ -53,10 +62,54 @@ def tarjetas_resumen(resultados):
         columna.metric(etiqueta, numero(propio[clave], decimales), delta, delta_color=color)
 
 
-def graficos_comparacion(resultados):
-    """Barras por método de distancia, combustible y fitness, con los colores del mapa.
+def tabla_combustible(resultados, precio_litro=config.PRECIO_LITRO_CLP):
+    """Combustible y gasto de cada método, con el ahorro frente a la ruta base."""
+    base = (resultados.get(pl.VECINO) or {}).get("metricas")
+    base = base if base and base["factible"] else None
+    filas = []
+    for metodo, r in resultados.items():
+        if r is None or not r["metricas"]["factible"]:
+            continue
+        m = r["metricas"]
+        fila = {"Método": metodo, "Distancia (km)": m["distancia"],
+                "Combustible (L)": m["combustible"],
+                "Litros cada 100 km": m["combustible"] / m["distancia"] * 100 if m["distancia"] else 0.0,
+                "Gasto ($)": pl.gasto_combustible(m["combustible"], precio_litro)}
+        if base:
+            fila["Ahorro frente a la base ($)"] = pl.gasto_combustible(
+                base["combustible"] - m["combustible"], precio_litro)
+            fila["Ahorro (%)"] = ((base["combustible"] - m["combustible"]) / base["combustible"] * 100
+                                  if base["combustible"] else 0.0)
+        filas.append(fila)
+    return pd.DataFrame(filas)
 
-    Solo entran los métodos factibles (los que dibuja el mapa) y en el mismo orden, así cada
+
+def grafico_gasto(resultados, precio_litro=config.PRECIO_LITRO_CLP):
+    """Barras del gasto en combustible de cada método factible (menos es mejor)."""
+    factibles = _factibles(resultados)
+    if not factibles:
+        return
+    colores = mapas.colores_por_metodo(factibles)
+    tabla = pd.DataFrame([{"Método": n, "Gasto ($)": pl.gasto_combustible(m["combustible"],
+                                                                          precio_litro)}
+                          for n, m in factibles.items()])
+    base = alt.Chart(tabla).encode(
+        y=alt.Y("Método:N", sort=tabla.sort_values("Gasto ($)")["Método"].tolist(), title=None,
+                axis=alt.Axis(labelLimit=220, labelOverlap=False)),
+        x=alt.X("Gasto ($):Q", title="Gasto en combustible del día ($)"))
+    barras = base.mark_bar().encode(
+        color=alt.Color("Método:N", legend=None,
+                        scale=alt.Scale(domain=list(colores), range=list(colores.values()))),
+        tooltip=["Método:N", alt.Tooltip("Gasto ($):Q", format=",.0f")])
+    valores = base.mark_text(align="left", dx=3, color="#9a9a9a").encode(
+        text=alt.Text("Gasto ($):Q", format=",.0f"))
+    st.altair_chart((barras + valores).properties(height=34 * len(tabla) + 40), width="stretch")
+
+
+def graficos_comparacion(resultados):
+    """Barras por método de distancia, combustible y fitness, con un color por método.
+
+    Solo entran los métodos factibles y en el mismo orden que en la convergencia, así cada
     método conserva su color. Arriba queda el mejor valor: menos es mejor.
     """
     factibles = {n: r["metricas"] for n, r in resultados.items()
@@ -109,20 +162,16 @@ def tabla_comparacion(resultados):
 
 
 def curvas_convergencia(resultados):
-    """Convergencia de los algoritmos genéticos: mejor fitness encontrado en el tiempo.
+    """Convergencia del algoritmo genético: mejor fitness encontrado hasta cada instante.
 
-    El AG base y el híbrido minimizan el mismo fitness y comparten gráfico. La variante de solo
-    distancia optimiza kilómetros, así que va en otro gráfico para no mezclar unidades. El eje
-    horizontal puede ser el tiempo o la generación; el tiempo es el comparable, porque una
-    generación del híbrido incluye búsqueda local y cuesta mucho más que una del AG base.
+    El eje horizontal puede ser la generación (lo que fija el resultado) o el tiempo.
     """
-    eje = st.radio("Eje horizontal", ["Tiempo (s)", "Generación"], horizontal=True)
+    eje = st.radio("Eje horizontal", ["Generación", "Tiempo (s)"], horizontal=True)
     con_media = st.checkbox("Mostrar también el fitness medio de la población")
     campo_x = "t" if eje == "Tiempo (s)" else "gen"
     factibles = {n: r for n, r in resultados.items() if r is not None and r["metricas"]["factible"]}
-    colores = mapas.colores_por_metodo(factibles)           # los mismos colores que el mapa
-    grupos = (("Fitness", (pl.HIBRIDO, pl.AG_BASE)),
-              ("Kilómetros (variante de solo distancia)", (pl.HIBRIDO_D,)))
+    colores = mapas.colores_por_metodo(factibles)           # los mismos colores que las barras
+    grupos = (("Fitness", (pl.AG,)),)
     se_dibujo = False
     for titulo_y, nombres in grupos:
         filas = []
@@ -153,13 +202,12 @@ def curvas_convergencia(resultados):
                      alt.Tooltip("Valor:Q", title=titulo_y, format=".2f")])
         st.altair_chart(grafico.properties(height=320), width="stretch")
     if not se_dibujo:
-        st.info("Elige el AG base o el AG híbrido para ver su convergencia.")
+        st.info("Elige el algoritmo genético para ver su convergencia.")
     st.caption("Mejor fitness encontrado hasta cada instante: cuanto antes baja, más rápido "
-               "converge. Con la generación en el eje, el AG base y el híbrido no son "
-               "comparables: una generación del híbrido incluye búsqueda local.")
+               "converge.")
 
 
-def mapa_y_hoja(G, plan, clave):
+def mapa_y_hoja(G, plan, clave, precio_litro=config.PRECIO_LITRO_CLP):
     """Mapa por camión y hoja de ruta del método que se elija."""
     factibles = {n: r for n, r in plan["resultados"].items()
                  if r is not None and r["metricas"]["factible"]}
@@ -168,7 +216,8 @@ def mapa_y_hoja(G, plan, clave):
         return
     metodo = st.selectbox("Método", list(factibles), key=f"metodo_{clave}")
     rutas = factibles[metodo]["rutas"]
-    st.caption("Cada color es un camión y el número indica el orden de visita.")
+    st.caption("Cada color es un camión (si hay más camiones que colores, cambia también el "
+               "tipo de línea) y el número indica el orden de visita.")
     # El mapa se guarda en el plan: dibujarlo recalcula los caminos por las calles, y no hay
     # por qué repetirlo en cada interacción con la pestaña.
     guardados = plan.setdefault("mapas_hoja", {})
@@ -178,7 +227,9 @@ def mapa_y_hoja(G, plan, clave):
     mapa = guardados[metodo]
     st.iframe(mapa, height=560)
     st.markdown("**Resumen por camión**")
-    st.dataframe(pl.resumen_camiones(plan["P"], rutas).round(2), hide_index=True,
+    resumen = pl.resumen_camiones(plan["P"], rutas)
+    resumen["Gasto ($)"] = pl.gasto_combustible(resumen["Combustible (L)"], precio_litro)
+    st.dataframe(resumen.round(2), hide_index=True,
                  column_config={"Ocupación (%)": st.column_config.ProgressColumn(
                      "Ocupación", format="%.0f %%", min_value=0, max_value=100)})
     hoja = pl.detalle_rutas(plan["P"], plan["seleccion"], rutas)

@@ -5,8 +5,7 @@
 # El código ya usa líneas de hasta ~107 columnas. Con 100 habría que reescribir 16 líneas,
 # varias de código original, sin ganar nada.
 line-length = 110
-# Los notebooks de Colab no se revisan: avance2_original.ipynb es la entrega histórica del
-# Avance 2 y debe quedar tal cual.
+# El cuaderno de Colab no se revisa con el linter.
 extend-exclude = ["notebooks"]
 
 [tool.ruff.lint]

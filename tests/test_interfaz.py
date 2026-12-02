@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 from rutas.baselines import vecino_mas_cercano
-from rutas.interfaz import corto, formato_chileno, numero, tabla_comparacion
+from rutas.interfaz import corto, formato_chileno, numero, tabla_combustible, tabla_comparacion
 from rutas.problema import evaluar_rutas
 
 
@@ -44,3 +44,24 @@ def test_numero_usa_formato_chileno(valor, decimales, esperado):
 ])
 def test_corto_quita_los_ceros_sobrantes(valor, esperado):
     assert corto(valor) == esperado
+
+
+def test_tabla_combustible_calcula_el_gasto_y_el_ahorro_frente_a_la_base(pequeno):
+    base = vecino_mas_cercano(pequeno)
+    otra = [list(reversed(r)) for r in base]
+    resultados = {nombre: {"rutas": rutas, "cpu_s": 0.1, "metricas": evaluar_rutas(rutas, pequeno)}
+                  for nombre, rutas in (("Vecino más cercano", base), ("Otro", otra))}
+    tabla = tabla_combustible(resultados, 1500).set_index("Método")
+    litros = resultados["Otro"]["metricas"]["combustible"]
+    assert tabla.at["Otro", "Gasto ($)"] == pytest.approx(litros * 1500)
+    assert tabla.at["Vecino más cercano", "Ahorro frente a la base ($)"] == 0
+    ahorro = (resultados["Vecino más cercano"]["metricas"]["combustible"] - litros) * 1500
+    assert tabla.at["Otro", "Ahorro frente a la base ($)"] == pytest.approx(ahorro)
+
+
+def test_tabla_combustible_omite_los_metodos_sin_solucion(pequeno):
+    rutas = vecino_mas_cercano(pequeno)
+    resultados = {"Vecino más cercano": {"rutas": rutas, "cpu_s": 0.1,
+                                         "metricas": evaluar_rutas(rutas, pequeno)},
+                  "OR-Tools": None}
+    assert list(tabla_combustible(resultados, 1000)["Método"]) == ["Vecino más cercano"]

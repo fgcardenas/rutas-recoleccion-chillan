@@ -6,38 +6,50 @@ import networkx as nx
 
 from . import config
 
-# Colores del mapa comparativo (los mismos de la interfaz del Avance 2).
+# Color de cada método en los gráficos.
 COLORES_METODOS = ["#e41a1c", "#377eb8", "#4daf4a", "#984ea3", "#ff7f00", "#a65628"]
-COLORES = ["#d62728", "#1f77b4", "#2ca02c", "#9467bd", "#ff7f0e", "#8c564b", "#e377c2", "#17becf"]
-# En el mapa comparativo el color es del método; el trazo distingue a los camiones de un método.
-TRAZOS = (None, "10 8", "2 8", "10 6 2 6")
+# En los mapas el color es del camión: diez colores que se distinguen bien entre sí sobre el
+# fondo de OpenStreetMap (rojo, azul, verde, morado, naranja, negro, rosado, celeste, café, oliva).
+COLORES = ["#e6194b", "#1f5fd0", "#2ca02c", "#8e24aa", "#f57c00", "#111111", "#ff4fd8", "#00a3b4",
+           "#8b5a2b", "#808000"]
+# Último recurso: solo si hay más camiones que colores, se repiten con otro tipo de línea.
+TRAZOS = (None, "12 12", "2 12", "14 10 2 10")
 
 
 def colores_por_metodo(nombres):
-    """Color de cada método según su posición: el mismo en el mapa comparativo y en los gráficos."""
+    """Color de cada método según su posición, igual en todos los gráficos."""
     return {n: COLORES_METODOS[i % len(COLORES_METODOS)] for i, n in enumerate(nombres)}
 
 
-def _etiqueta_con_color(color, texto):
-    """Nombre de capa con un cuadrito de color: Leaflet lo muestra como leyenda de la capa."""
-    return f'<span style="color:{color};font-size:16px">&#9632;</span> {escape(texto)}'
+def estilo_camion(k):
+    """(color, trazo) del camión ``k`` (desde 0).
+
+    Primero cambia el color, con línea continua (trazo ``None``). Cuando se acaban los colores
+    vuelven a empezar con el trazo siguiente.
+    """
+    vuelta, i = divmod(k, len(COLORES))
+    return COLORES[i], TRAZOS[vuelta % len(TRAZOS)]
 
 
-def _leyenda_trazos(n_camiones):
-    """Cuadro fijo que explica qué trazo corresponde a cada camión en el mapa comparativo."""
-    filas = []
-    for k in range(min(n_camiones, len(TRAZOS))):
-        dash = f' stroke-dasharray="{TRAZOS[k]}"' if TRAZOS[k] else ""
-        filas.append(
-            f'<div><svg width="46" height="8" style="vertical-align:middle">'
-            f'<line x1="0" y1="4" x2="46" y2="4" stroke="#333" stroke-width="3"{dash}/></svg> '
-            f'Camión {k + 1}</div>')
-    if n_camiones > len(TRAZOS):
-        filas.append(f'<div style="font-size:11px">Desde el camión {len(TRAZOS) + 1} '
-                     f'los trazos se repiten.</div>')
+def _muestra(k):
+    """Trozo de línea con el color y el trazo del camión ``k``, para leyendas."""
+    color, trazo = estilo_camion(k)
+    dash = f' stroke-dasharray="{trazo}"' if trazo else ""
+    return (f'<svg width="46" height="10" style="vertical-align:middle">'
+            f'<line x1="3" y1="5" x2="43" y2="5" stroke="{color}" stroke-width="5" '
+            f'stroke-linecap="round"{dash}/></svg>')
+
+
+def _leyenda_camiones(n_camiones):
+    """Cuadro fijo con el color (y trazo) de cada camión en el mapa comparativo."""
+    filas = [f"<div>{_muestra(k)} Camión {k + 1}</div>" for k in range(n_camiones)]
+    if n_camiones > len(COLORES):
+        filas.append(f'<div style="font-size:12px">Desde el camión {len(COLORES) + 1} se repiten '
+                     f'los colores con otro tipo de línea.</div>')
     return ('<div style="position:fixed;bottom:24px;left:12px;z-index:9999;background:#fff;'
             'color:#222;border:1px solid #999;border-radius:4px;padding:6px 10px;'
-            'font:12px sans-serif"><b>Trazo por camión</b>' + "".join(filas) + "</div>")
+            'max-width:230px;max-height:80%;overflow:auto;font:13px sans-serif">'
+            '<b>Camiones</b>' + "".join(filas) + "</div>")
 
 
 def _mapa_base(zoom):
@@ -74,25 +86,29 @@ def _puntos_ruta(G, ruta, nodos, cache):
 
 
 def mapa_rutas(G, rutas, seleccion, nodos):
-    """Un método: un color y una capa por camión; cada sector muestra su orden de visita."""
+    """Un método: una capa por camión; cada sector muestra su orden de visita."""
     m = _mapa_base(13)
     cache, todos = {}, []
     for k, ruta in enumerate(rutas):
-        color = COLORES[k % len(COLORES)]
-        capa = folium.FeatureGroup(name=_etiqueta_con_color(color, f"Camión {k + 1}"), show=True)
+        color, trazo = estilo_camion(k)
+        capa = folium.FeatureGroup(name=f"{_muestra(k)} Camión {k + 1}", show=True)
         puntos = _puntos_ruta(G, ruta, nodos, cache)
         todos += puntos
-        folium.PolyLine(puntos, color=color, weight=5, opacity=0.8,
+        folium.PolyLine(puntos, color=color, weight=5, opacity=0.8, dash_array=trazo,
                         tooltip=f"Camión {k + 1}").add_to(capa)
+        # Círculo relleno; si el camión repite color (línea segmentada), hueco y segmentado.
+        circulo = (f"background:#fff;color:{color};border:3px dashed {color};line-height:20px"
+                   if trazo else
+                   f"background:{color};color:#fff;border:2px solid #fff;line-height:22px")
         for orden, c in enumerate(ruta, 1):
             f = seleccion.iloc[c - 1]
             texto = (f"{escape(str(f['sector']))}: camión {k + 1}, parada {orden}, "
                      f"{int(f['demanda_kg'])} kg")
             icono = folium.DivIcon(
                 icon_size=(26, 26), icon_anchor=(13, 13),
-                html=(f'<div style="background:{color};color:#fff;border:2px solid #fff;'
-                      f'border-radius:50%;width:26px;height:26px;line-height:22px;'
-                      f'text-align:center;font:bold 13px sans-serif">{orden}</div>'))
+                html=(f'<div style="box-sizing:border-box;border-radius:50%;width:26px;'
+                      f'height:26px;text-align:center;font:bold 13px sans-serif;{circulo}">'
+                      f'{orden}</div>'))
             folium.Marker((f["lat"], f["lon"]), tooltip=texto, icon=icono).add_to(capa)
         capa.add_to(m)
     dep = (G.nodes[nodos[0]]["y"], G.nodes[nodos[0]]["x"])
@@ -104,32 +120,60 @@ def mapa_rutas(G, rutas, seleccion, nodos):
     return m
 
 
-def mapa_metodos(G, soluciones, seleccion, nodos):
-    """Compara métodos: una capa activable por método ({nombre: rutas}).
+def mapa_metodos(G, soluciones, seleccion, nodos, otros=None):
+    """Compara métodos: una capa por método ({nombre: rutas}), que se ven de a una.
 
-    Cada método tiene su color y el nombre de la capa lleva un cuadrito de ese color, que
-    sirve de leyenda. Los camiones de un mismo método se distinguen por el tipo de trazo,
-    que explica un cuadro fijo en una esquina del mapa.
+    El color distingue a los camiones (ver ``estilo_camion``) y lo explica un cuadro fijo en
+    una esquina del mapa. Como los colores se comparten entre métodos, las capas son
+    excluyentes: superponer dos métodos no permitiría saber cuál es cuál. ``otros`` son los
+    sectores que ese día no se visitan: se dibujan en gris para ver todos los puntos.
     """
     m = _mapa_base(14)
     cache = {}
-    colores = colores_por_metodo(soluciones)
     for i, (nombre, rutas) in enumerate(soluciones.items()):
-        color = colores[nombre]
-        capa = folium.FeatureGroup(name=_etiqueta_con_color(color, nombre), show=(i == 0))
+        capa = folium.FeatureGroup(name=escape(nombre), overlay=False, show=(i == 0))
         for k, ruta in enumerate(rutas):
-            folium.PolyLine(_puntos_ruta(G, ruta, nodos, cache), color=color, weight=4,
-                            opacity=0.85, dash_array=TRAZOS[k % len(TRAZOS)],
+            color, trazo = estilo_camion(k)
+            folium.PolyLine(_puntos_ruta(G, ruta, nodos, cache), color=color, weight=5,
+                            opacity=0.85, dash_array=trazo,
                             tooltip=f"{nombre} · camión {k + 1}").add_to(capa)
         capa.add_to(m)
+    _marcar_otros(m, otros)
+    _marcar_puntos(m, G, seleccion, nodos[0])
+    folium.LayerControl(collapsed=False).add_to(m)
+    n_camiones = max((len(rutas) for rutas in soluciones.values()), default=0)
+    m.get_root().html.add_child(folium.Element(_leyenda_camiones(n_camiones)))
+    return m
+
+
+def _marcar_otros(m, otros):
+    """Sectores que no se visitan el día elegido: puntos grises."""
+    if otros is None:
+        return
+    for _, f in otros.iterrows():
+        folium.CircleMarker((f["lat"], f["lon"]), radius=3, color="#9aa0a6", weight=1, fill=True,
+                            fill_color="#9aa0a6", fill_opacity=0.8,
+                            tooltip=f"{escape(str(f['sector']))} · no se visita este día · "
+                                    f"{f['demanda_kg']} kg · {f['frecuencia']}x/sem").add_to(m)
+
+
+def _marcar_puntos(m, G, seleccion, deposito):
+    """Un círculo por sector (con su demanda y frecuencia) y el marcador del depósito."""
     for _, f in seleccion.iterrows():
         folium.CircleMarker((f["lat"], f["lon"]), radius=5, color="#222", fill=True,
                             fill_color="#fff", fill_opacity=1,
                             tooltip=f"{escape(str(f['sector']))} · {f['demanda_kg']} kg · "
                                     f"{f['frecuencia']}x/sem").add_to(m)
-    folium.Marker((G.nodes[nodos[0]]["y"], G.nodes[nodos[0]]["x"]), tooltip="Depósito",
+    folium.Marker((G.nodes[deposito]["y"], G.nodes[deposito]["x"]), tooltip="Depósito",
                   icon=folium.Icon(color="black", icon="home")).add_to(m)
-    folium.LayerControl(collapsed=False).add_to(m)
-    n_camiones = max((len(rutas) for rutas in soluciones.values()), default=0)
-    m.get_root().html.add_child(folium.Element(_leyenda_trazos(n_camiones)))
+
+
+def mapa_sectores(G, seleccion, deposito, otros=None):
+    """Vista previa sin rutas: dónde quedan los sectores antes de planificar."""
+    m = _mapa_base(13)
+    _marcar_otros(m, otros)
+    _marcar_puntos(m, G, seleccion, deposito)
+    lats = [*seleccion["lat"], G.nodes[deposito]["y"]]
+    lons = [*seleccion["lon"], G.nodes[deposito]["x"]]
+    m.fit_bounds([[min(lats), min(lons)], [max(lats), max(lons)]])
     return m

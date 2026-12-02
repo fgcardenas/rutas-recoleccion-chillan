@@ -8,9 +8,13 @@
    reducido, todavía podrían mejorar la solución conocida.
 
 El resultado es el óptimo demostrado. La memoria crece con la cantidad de grupos de sectores
-que caben en un camión (hasta 2^n si la capacidad es muy grande): es práctico hasta unos
-26 sectores, suficiente para cualquier día de Chillán. ``max_grupos`` corta antes de
-reservar memoria si esa cantidad es excesiva.
+que caben en un camión (hasta 2^n si la capacidad es muy grande), no con la cantidad de
+sectores. Por eso el tope de sectores (``MAX_SECTORES``) es solo una primera barrera y la
+protección real es ``max_grupos``: antes de reservar memoria se cuentan los grupos y, si la
+estimación supera ``MEMORIA_MAX_GB``, se rechaza el problema. No se usan tablas de tamaño 2^n.
+
+Los costos del DP se guardan en precisión simple (``float32``) para ocupar la mitad de memoria;
+la diferencia con precisión doble es del orden de 1e-5 y ``TOLERANCIA`` la cubre.
 """
 import time
 
@@ -20,13 +24,26 @@ from scipy.sparse import csc_matrix, vstack
 
 from .problema import evaluar_rutas
 
-MAX_SECTORES = 26
+MAX_SECTORES = 60          # una máscara de bits por grupo cabe en un entero de 64 bits
 TOLERANCIA = 1e-3          # holgura numérica (el DP usa precisión simple)
 
-# Tope de grupos factibles. Medido en el lunes (25 sectores): 2,4 M grupos usan ~0,9 GB y
-# 11 M usan ~2,1 GB de RAM pico en ``_todas_las_rutas``; el crecimiento es lineal.
-MAX_GRUPOS = 12_000_000
-BYTES_POR_GRUPO = 140      # pendiente medida entre 2,4 M y 11 M de grupos (más ~170 MB fijos)
+# Protección de memoria. Medido con 25 sectores: 2,4 M grupos usan ~0,9 GB y 11 M usan ~2,1 GB
+# de RAM pico en ``_todas_las_rutas``; el crecimiento es lineal. Cada grupo guarda una fila de
+# ``n`` costos en precisión simple (4 bytes por sector) más unos 40 bytes fijos: 140 bytes con
+# 25 sectores y 280 con 60.
+MEMORIA_MAX_GB = 2.0       # lo que se acepta reservar en un computador común
+BYTES_FIJOS_POR_GRUPO = 40
+BYTES_POR_SECTOR_Y_GRUPO = 4
+
+
+def bytes_por_grupo(n):
+    """Memoria estimada por grupo factible para un problema de ``n`` sectores."""
+    return BYTES_FIJOS_POR_GRUPO + BYTES_POR_SECTOR_Y_GRUPO * n
+
+
+def grupos_maximos(n, memoria_gb=MEMORIA_MAX_GB):
+    """Cantidad de grupos factibles que caben en ``memoria_gb`` para ``n`` sectores."""
+    return int(memoria_gb * 1e9 / bytes_por_grupo(n))
 
 
 def _costos(P, objetivo):
@@ -64,7 +81,6 @@ def _todas_las_rutas(P, A, k, servicio, bloque=200_000):
     dem = P.dem[1:].astype(np.float64)
     interior = A[1:, 1:].astype(np.float32)
     dist = P.D[1:, 1:].astype(np.float32)
-    posicion = np.empty(1 << n, dtype=np.int32)
 
     masks = np.array([1 << j for j in range(n) if dem[j] <= P.Q], dtype=np.int64)
     carga = np.array([dem[j] for j in range(n) if dem[j] <= P.Q])
@@ -80,14 +96,11 @@ def _todas_las_rutas(P, A, k, servicio, bloque=200_000):
         todas_c.append((dp + cierre).min(axis=1) + np.float32(servicio * tam))
         del cierre
         # Grupos del tamaño siguiente.
-        marca = np.zeros(1 << n, dtype=bool)
-        for j in range(n):
-            sel = ((masks >> j) & 1 == 0) & (carga + dem[j] <= P.Q)
-            marca[masks[sel] | (1 << j)] = True
-        nuevos = np.flatnonzero(marca)
+        crecidos = [masks[((masks >> j) & 1 == 0) & (carga + dem[j] <= P.Q)] | (1 << j)
+                    for j in range(n)]
+        nuevos = np.unique(np.concatenate(crecidos))          # ordenados y sin repetir
         if not len(nuevos):
             break
-        posicion[nuevos] = np.arange(len(nuevos), dtype=np.int32)
         dp_n = np.full((len(nuevos), n), np.inf, dtype=np.float32)
         carga_n = np.empty(len(nuevos))
         for j in range(n):
@@ -95,12 +108,19 @@ def _todas_las_rutas(P, A, k, servicio, bloque=200_000):
             for ini in range(0, len(sel), bloque):
                 s = sel[ini:ini + bloque]
                 paso = interior[:, j][None, :] + (k * carga[s]).astype(np.float32)[:, None] * dist[:, j]
-                destino = posicion[masks[s] | (1 << j)]
+                destino = np.searchsorted(nuevos, masks[s] | (1 << j))
                 dp_n[destino, j] = (dp[s] + paso).min(axis=1)
                 carga_n[destino] = carga[s] + dem[j]
         masks, dp, carga = nuevos, dp_n, carga_n
         tam += 1
     return np.concatenate(todas_m), np.concatenate(todas_c).astype(np.float64)
+
+
+def _filas_de(masks, buscadas):
+    """Fila de cada máscara de ``buscadas`` dentro de ``masks`` (sin tabla de tamaño 2^n)."""
+    orden = np.argsort(masks)
+    posicion = np.searchsorted(masks[orden], buscadas)
+    return orden[posicion]
 
 
 def _mejor_orden(P, A, k, grupo):
@@ -137,32 +157,33 @@ def _matriz(masks, n):
     return csc_matrix(bits.T)
 
 
-def resolver_exacto(P, objetivo="ponderado", inicial=None, limite_s=600, max_grupos=MAX_GRUPOS):
+def resolver_exacto(P, objetivo="ponderado", inicial=None, limite_s=600, max_grupos=None):
     """Óptimo de ``objetivo`` ("ponderado" o "distancia").
 
     ``inicial`` es una solución factible (listas de sectores) que sirve de cota superior y
     acelera mucho la demostración. ``max_grupos`` limita la cantidad de grupos de sectores
-    que caben en un camión (de ella depende la memoria); si se supera, lanza ValueError
-    antes de reservar memoria. Devuelve rutas, valor, cota inferior y ``optimo``.
+    que caben en un camión (de ella depende la memoria); por defecto es la cantidad que cabe en
+    ``MEMORIA_MAX_GB``. Si se supera, lanza ValueError antes de reservar memoria. Devuelve
+    rutas, valor, cota inferior y ``optimo``.
     """
     n, K = P.n, P.K
     if n > MAX_SECTORES:
         raise ValueError(f"El método exacto admite hasta {MAX_SECTORES} sectores.")
+    if max_grupos is None:
+        max_grupos = grupos_maximos(n)
     if contar_grupos(P, max_grupos) > max_grupos:
         raise ValueError(
             f"Hay más de {max_grupos:,} grupos de sectores que caben en un camión; se "
-            f"necesitarían unos {max_grupos * BYTES_POR_GRUPO / 1e9:.1f} GB de RAM o más. "
+            f"necesitarían unos {max_grupos * bytes_por_grupo(n) / 1e9:.1f} GB de RAM o más. "
             "Reduce la capacidad o la cantidad de sectores, o sube max_grupos.")
     t0 = time.perf_counter()
     A, k, servicio = _costos(P, objetivo)
     masks, costos = _todas_las_rutas(P, A, k, servicio)
-    fila_de = np.full(1 << n, -1, dtype=np.int64)
-    fila_de[masks] = np.arange(len(masks))
-
-    activas = {int(fila_de[1 << j]) for j in range(n)}
+    activas = {int(f) for f in _filas_de(masks, np.array([1 << j for j in range(n)]))}
     superior = np.inf
     if inicial:
-        filas = [int(fila_de[sum(1 << (c - 1) for c in r)]) for r in inicial if r]
+        buscadas = np.array([sum(1 << (c - 1) for c in r) for r in inicial if r])
+        filas = [int(f) for f in _filas_de(masks, buscadas)]
         activas.update(filas)
         superior = float(costos[filas].sum())
 

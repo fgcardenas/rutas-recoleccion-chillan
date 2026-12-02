@@ -30,5 +30,12 @@ def pequeno():
 def chillan():
     from rutas import datos, grafo
     G = grafo.cargar_grafo()
-    sectores, deposito = datos.generar_sectores(G)
+    sectores, deposito = datos.cargar_sectores(G)
     return G, sectores, deposito
+
+
+@pytest.fixture(scope="session")
+def chillan_pequeno(chillan):
+    """Los primeros 60 sectores: unos 20 por día, para pruebas que no necesitan los 120."""
+    G, sectores, deposito = chillan
+    return G, sectores.head(60), deposito
